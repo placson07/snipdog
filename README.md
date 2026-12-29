@@ -1,29 +1,53 @@
-# SnipDog — Downloads & Auto-Updates
+# SnipDog
 
-A lean, single-file Windows screenshot, annotation, scrolling capture, and offline OCR tool (~166 KB, no installer, no admin rights required).
+A lightweight, single-file Windows screenshot, annotation, scrolling capture, and offline OCR tool — **~155 KB**, ultra-low RAM, zero installer, zero admin rights required, and **100% free & open source (MIT)**.
 
 ## Download
 
-Go to the [Latest Release](https://github.com/placson07/snipdog-releases/releases/latest) and download:
+Grab the latest build from [Releases](https://github.com/placson07/snipdog-releases/releases/latest):
 
-- **SnipDog-v1.0.0.zip** (~96 KB, recommended for sharing via email/chat) — contains SnipDog.exe and README.txt
-- **SnipDog.exe** (~166 KB, direct download)
+- **`SnipDog-v1.0.8.zip`** (recommended for sharing — contains `SnipDog.exe` + `README.txt`)
+- **`SnipDog.exe`** (direct single-file download)
+
+Works on stock **Windows 10 and Windows 11**. No Python, no runtime installers, and no external DLLs.
 
 ## Quick Start
 
-1. Save or extract SnipDog.exe into a normal user folder (for example Desktop\SnipDog, Documents\SnipDog, or Downloads\SnipDog).
-   - Do **not** put it in C:\Program Files so automatic updates can swap the file with **no admin rights**.
-2. Double-click SnipDog.exe.
-3. If Windows SmartScreen says *"Windows protected your PC"*, click **More info** -> **Run anyway**.
+1. Save or unzip `SnipDog.exe` into a normal user folder (`Desktop\SnipDog`, `Documents\SnipDog`, or `Downloads\SnipDog`).
+   - Avoid `C:\Program Files` so automatic updates can replace the file without admin rights.
+2. Double-click `SnipDog.exe`.
+3. If Windows SmartScreen says *"Windows protected your PC"* (unsigned indie app), click **More info → Run anyway** — or inspect the source right here and build it yourself.
 
 ## Features
 
-- Region capture (Alt+Shift+S, press Enter for full screen)
-- Scrolling capture (Alt+Shift+D, sticky header/footer & scrollbar immunity)
-- Annotation tools: Select (V), Arrow (A), Box (R), Oval (O), Step (N), Blur (B), Text (T), Crop (C)
-- **Read-Only lock** (L) so you can zoom, pan, copy, and OCR without accidentally drawing
-- **Grab Text** (Ctrl+Shift+O) — offline Windows OCR (\, no cloud, no API key)
-- **Auto-Redact** — offline detection and blurring of emails, phones, cards, IPs, and API keys
-- **Auto-Update** — amber top banner + red tray icon dot whenever a new release is posted here
+- **Instant paste anywhere:** Every snip auto-copies (Bitmap + lossless PNG) and stays minimized in your taskbar so you can press `Ctrl+V` straight into chat, docs, or AI apps. Click SnipDog on the taskbar anytime to annotate.
+- **Region & full-screen capture:** `Alt+Shift+S` (press `Enter` for full screen, `Esc` to cancel).
+- **Scrolling capture:** `Alt+Shift+D` auto-scrolls and stitches long pages while keeping sticky headers/footers once and ignoring moving scrollbars.
+- **Fast annotation editor:** Select (`V`), Arrow (`A`), Box (`R`), Oval (`O`), Step Badge (`N`), Blur (`B`), Text (`T`), Crop (`C`), `Shift` snapping, S/M/L sizes, 7 colors, and Undo/Redo.
+- **Offline Windows OCR (`Ctrl+Shift+O`):** Copy text directly from screenshots using Windows's built-in text recognizer — **zero internet, zero cloud upload, $0**.
+- **System / Light / Dark themes:** Follows Windows by default and switches live in Settings without restarting.
+- **Customizable shortcuts:** Rebind global and editor shortcuts in **Settings**.
+- **Auto-updates:** Checks GitHub Releases automatically and shows an amber banner + red tray icon dot when a new version is out.
 
-Works on stock Windows 10 and Windows 11 (x64). No Python or extra DLLs needed.
+## Build From Source
+
+Requires Windows 10/11 with Visual Studio Build Tools (or .NET Framework 4.8 `csc.exe`):
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
+```
+
+This compiles `dist\SnipDog.exe`, runs all 57 automated tests, and verifies the binary with `--self-test`.
+
+## Privacy & Security
+
+- Zero telemetry, zero analytics, zero cloud uploads.
+- All OCR runs locally on your PC via Windows's built-in OCR engine.
+- Only network call is checking GitHub Releases for updates (can be turned off in Settings).
+- Every release includes a verified SHA-256 checksum.
+
+## License & Support
+
+Released under the [MIT License](LICENSE).
+
+If SnipDog saves you time every day, you can [support the project on GitHub Sponsors](https://github.com/sponsors/placson07). Completely optional — SnipDog stays 100% free.

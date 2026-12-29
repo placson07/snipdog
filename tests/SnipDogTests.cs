@@ -1,0 +1,956 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Threading.Tasks;
+
+namespace SnipDog.Tests
+{
+    internal static class TestRunner
+    {
+        private static int _passed;
+        private static int _failed;
+        private static readonly List<string> _failures = new List<string>();
+
+        [STAThread]
+        static int Main()
+        {
+            Console.WriteLine("=== SnipDog C# Rigorous Test Suite ===");
+            var totalSw = Stopwatch.StartNew();
+
+            // 1. Config & Hotkey tests
+            Run("Config: Palette has 7 exact entries", TestPalette);
+            Run("Config: Stroke/Step/Text/Blur size maps", TestSizeMaps);
+            Run("Config: ParseHotkey valid Alt+Shift+S", () =>
+            {
+                var hk = AppConfig.ParseHotkey("Alt+Shift+S");
+                Assert(hk.IsValid, "expected valid");
+                Assert((hk.Modifiers & Win32.MOD_ALT) != 0, "expected MOD_ALT");
+                Assert((hk.Modifiers & Win32.MOD_SHIFT) != 0, "expected MOD_SHIFT");
+                Assert((hk.Modifiers & Win32.MOD_NOREPEAT) != 0, "expected MOD_NOREPEAT");
+                Assert(hk.VirtualKey == (uint)'S', "expected VK 'S'");
+            });
+            Run("Config: ParseHotkey valid Ctrl+Alt+F9", () =>
+            {
+                var hk = AppConfig.ParseHotkey("Ctrl+Alt+F9");
+                Assert(hk.IsValid, "expected valid");
+                Assert(hk.VirtualKey == 0x78, "expected F9 (0x78)");
+            });
+            Run("Config: ParseHotkey valid Win+PrintScreen", () =>
+            {
+                var hk = AppConfig.ParseHotkey("Win+PrintScreen");
+                Assert(hk.IsValid, "expected valid");
+                Assert((hk.Modifiers & Win32.MOD_WIN) != 0, "expected MOD_WIN");
+                Assert(hk.VirtualKey == Win32.VK_SNAPSHOT, "expected VK_SNAPSHOT");
+            });
+            Run("Config: ParseHotkey valid Ctrl+Shift+Space", () =>
+            {
+                var hk = AppConfig.ParseHotkey("Ctrl+Shift+Space");
+                Assert(hk.IsValid && hk.VirtualKey == Win32.VK_SPACE, "expected VK_SPACE");
+            });
+            Run("Config: ParseHotkey rejects bare key 'A'", () => Assert(!AppConfig.ParseHotkey("A").IsValid, "should reject"));
+            Run("Config: ParseHotkey rejects empty/null", () => Assert(!AppConfig.ParseHotkey("").IsValid && !AppConfig.ParseHotkey(null).IsValid, "should reject"));
+            Run("Config: ParseHotkey rejects double non-mod 'Ctrl+A+B'", () => Assert(!AppConfig.ParseHotkey("Ctrl+A+B").IsValid, "should reject"));
+            Run("Config: ParseHotkey rejects invalid F25", () => Assert(!AppConfig.ParseHotkey("Ctrl+F25").IsValid, "should reject"));
+            Run("Config: SettingsStore round-trip persistence", TestSettingsRoundTrip);
+            Run("Config: SettingsStore auto-migrates legacy private repo placson07/snipdog", TestSettingsLegacyRepoMigration);
+            Run("Config: SettingsStore corrupt JSON falls back to defaults", TestSettingsCorruptFallback);
+            Run("Config: MakeFilename collision-safe naming", TestMakeFilenameCollisions);
+
+            // 2. SingleInstanceGuard tests
+            Run("SingleInstance: Acquire, reject duplicate, release, re-acquire", TestSingleInstanceMutex);
+
+            // 3. Geometry tests
+            Run("Geometry: SnapArrowEnd snaps to all 8 compass angles", TestSnapArrowAngles);
+            Run("Geometry: ConstrainSquare works in all 4 quadrants", TestConstrainSquareQuadrants);
+            Run("Geometry: DistanceToSegment projection accuracy", () =>
+            {
+                float d = GeometryHelper.DistanceToSegment(new PointF(50, 10), new PointF(0, 0), new PointF(100, 0));
+                Assert(Math.Abs(d - 10f) < 0.01f, "expected 10, got " + d);
+            });
+
+            // 4. Annotation items, Canvas & Export tests
+            Run("Canvas: LoadImage exact dimensions and export", TestCanvasLoadAndExport);
+            Run("Canvas: ArrowItem renders red pixels on shaft + handle hit-test", TestArrowDrawAndHitTest);
+            Run("Canvas: RectItem & EllipseItem draw and corner resize hit-test", TestRectAndEllipseItems);
+            Run("Canvas: StepBadgeItem auto-increments and resets on load", TestStepBadgeIncrement);
+            Run("Canvas: TextItem renders pill backdrop and updates style", TestTextItemDrawAndStyle);
+            Run("FastBlur: Modifies checkerboard inside ONLY, preserves outside byte-for-byte", TestFastBlurInsideOnly);
+            Run("FastBlur: Performance benchmark (400x300 < 25ms)", TestFastBlurPerformance);
+            Run("UndoStack: Push, Undo, Redo, branch truncation", TestUndoStackLifecycle);
+            Run("Canvas: Crop flattens cleanly and Undo restores full image + items", TestCropAndUndo);
+            Run("Canvas: StyleChangeCommand updates color/stroke and undoes cleanly", TestStyleChangeUndo);
+            Run("Canvas: DeleteSelected and Undo restores item", TestDeleteAndUndo);
+            Run("Canvas: MoveItemCommand translates and undoes cleanly", TestMoveUndo);
+            Run("Canvas: ModifyArrowCommand rotates endpoints and undoes", TestModifyArrowUndo);
+            Run("Canvas: ModifyRectCommand resizes and invalidates blur cache", TestModifyRectUndo);
+
+            // 5. ScrollStitcher tests
+            Run("Scroll: Single frame passthrough", TestScrollSingleFrame);
+            Run("Scroll: Seamless multi-frame stitch with exact pixel height", TestScrollBasicStitch);
+            Run("Scroll: Preserves sticky top header and bottom footer ONCE", TestScrollStickyHeaderFooter);
+            Run("Scroll: Ignores moving right-edge scrollbar", TestScrollScrollbarImmunity);
+            Run("Scroll: Drops duplicate trailing frames at bottom of page", TestScrollDropsDuplicateTail);
+            Run("Scroll: Uniform blank band does not falsely match", TestScrollBlankBandSafety);
+
+            // 6. Offline Windows OCR & PII Auto-Redact tests
+            Run("PiiDetector: Detects Email, API Key, JWT, Phone, Card, IPv4", TestPiiDetectorPatterns);
+            Run("PiiDetector: Detects multi-word spaced phone number", TestPiiDetectorSpacedPhone);
+            Run("OCR: Offline Windows OCR recognizes rendered text", TestOfflineOcr);
+
+            // 7. GitHub Auto-Updater tests
+            Run("Updater: SemVer comparisons (v-prefix, minor, major, pre-release)", TestUpdaterSemVer);
+            Run("Updater: ParseReleaseJson prefers SnipDog.exe over zip", TestUpdaterParsePrefersExe);
+            Run("Updater: ParseReleaseJson falls back to zip when no exe", TestUpdaterParseFallbackZip);
+            Run("Updater: ParseReleaseJson handles empty/invalid JSON gracefully", TestUpdaterParseInvalid);
+            Run("Updater: CheckForUpdateAsync mock HTTP detects newer release", TestUpdaterMockHttpNewer);
+            Run("Updater: CheckForUpdateAsync skips draft/prerelease", TestUpdaterMockHttpSkipsPrerelease);
+            Run("Updater: IsValidPeHeader accepts MZ and rejects junk bytes", TestUpdaterPeHeaderValidation);
+            Run("Updater: BuildApplyScript includes PID wait, backup, rollback, relaunch", TestUpdaterApplyScript);
+
+            // 8. IconFactory, Clipboard, Theme, Settings Layout & Read-Only tests
+            Run("Theme: Resolve returns Light and Dark palettes with distinct colors", TestThemePalettes);
+            Run("Editor: MatchesShortcut honors custom rebound shortcuts", TestMatchesShortcut);
+            Run("ClipboardHelper: DataObject includes both Bitmap and PNG formats", TestClipboardDataObject);
+            Run("SettingsForm: No clipped buttons or overflowing controls", TestSettingsFormLayout);
+            Run("ReadOnly: Blocks delete, crop, and auto-redact while allowing export", TestReadOnlyMode);
+            Run("IconFactory: Generates crisp 32px tray icon", () =>
+            {
+                using (var icon = IconFactory.BuildTrayIcon(32))
+                {
+                    Assert(icon != null && icon.Width == 32 && icon.Height == 32, "expected 32x32 icon");
+                }
+            });
+            Run("IconFactory: Option C renders white badge and red collar", TestOptionCIconColors);
+            Run("IconFactory: Update badge draws red dot in top-right corner", TestUpdateBadgeIcon);
+
+            totalSw.Stop();
+            Console.WriteLine();
+            Console.WriteLine(string.Format("Results: {0} passed, {1} failed  ({2} ms)", _passed, _failed, totalSw.ElapsedMilliseconds));
+            if (_failed > 0)
+            {
+                Console.WriteLine("Failures:");
+                foreach (var f in _failures) Console.WriteLine("  - " + f);
+                return 1;
+            }
+            return 0;
+        }
+
+        private static void Run(string name, Action test)
+        {
+            try
+            {
+                test();
+                _passed++;
+                Console.WriteLine("  [PASS] " + name);
+            }
+            catch (Exception ex)
+            {
+                _failed++;
+                string msg = name + " => " + ex.Message;
+                _failures.Add(msg);
+                Console.WriteLine("  [FAIL] " + msg);
+            }
+        }
+
+        private static void Assert(bool cond, string msg)
+        {
+            if (!cond) throw new Exception(msg);
+        }
+
+        private static Bitmap MakeSampleImage(int w = 400, int h = 300)
+        {
+            var bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.Clear(ColorTranslator.FromHtml("#F8FAFC"));
+                for (int y = 40; y < 160; y += 10)
+                {
+                    for (int x = 40; x < 200; x += 10)
+                    {
+                        var brush = ((x / 10) + (y / 10)) % 2 == 0 ? Brushes.Black : Brushes.White;
+                        g.FillRectangle(brush, x, y, 10, 10);
+                    }
+                }
+                using (var blue = new SolidBrush(ColorTranslator.FromHtml("#1E88E5")))
+                {
+                    g.FillRectangle(blue, 300, 200, 60, 60);
+                }
+            }
+            return bmp;
+        }
+
+        private static void TestPalette()
+        {
+            Assert(AppConfig.Palette.Length == 7, "expected 7 colors");
+            Assert(AppConfig.Palette[0].Hex == "#E53935", "expected Red first");
+        }
+
+        private static void TestSizeMaps()
+        {
+            Assert(AppConfig.StrokeSizes["S"] == 2 && AppConfig.StrokeSizes["M"] == 5 && AppConfig.StrokeSizes["L"] == 9, "stroke mismatch");
+            Assert(AppConfig.StepRadii["S"] == 13 && AppConfig.StepRadii["L"] == 22, "step radius mismatch");
+            Assert(AppConfig.TextSizes["M"] == 20, "text size mismatch");
+            Assert(AppConfig.BlurStrengths["M"] == 14, "blur strength mismatch");
+        }
+
+        private static void TestSettingsRoundTrip()
+        {
+            string tmp = Path.Combine(Path.GetTempPath(), "snipdog_test_" + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                var store = new SettingsStore(tmp);
+                var s = store.Load();
+                Assert(s.AfterSnipAction == "minimized", "AfterSnipAction should default to minimized");
+                Assert(s.Theme == "system", "Theme should default to system");
+                s.Shortcuts["global_capture"] = "Ctrl+Alt+X";
+                s.UpdateRepo = "org/custom-repo";
+                s.AutoCheckUpdates = false;
+                s.AfterSnipAction = "tray";
+                s.Theme = "light";
+                s.LastUpdateCheckUtc = "2026-12-29T00:00:00Z";
+                store.Save(s);
+
+                var loaded = store.Load();
+                Assert(loaded.Shortcuts["global_capture"] == "Ctrl+Alt+X", "shortcut did not persist");
+                Assert(loaded.UpdateRepo == "org/custom-repo", "repo did not persist");
+                Assert(!loaded.AutoCheckUpdates, "autoCheck did not persist");
+                Assert(loaded.AfterSnipAction == "tray", "AfterSnipAction did not persist");
+                Assert(loaded.Theme == "light", "Theme did not persist");
+                Assert(loaded.LastUpdateCheckUtc == "2026-12-29T00:00:00Z", "lastCheck did not persist");
+            }
+            finally
+            {
+                if (File.Exists(tmp)) File.Delete(tmp);
+            }
+        }
+
+        private static void TestSettingsLegacyRepoMigration()
+        {
+            string tmp = Path.Combine(Path.GetTempPath(), "snipdog_legacy_" + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                File.WriteAllText(tmp, "{\"update_repo\":\"placson07/snipdog\",\"auto_check_updates\":true}");
+                var loaded = new SettingsStore(tmp).Load();
+                Assert(loaded.UpdateRepo == "placson07/snipdog-releases", "expected auto-migration to snipdog-releases, got " + loaded.UpdateRepo);
+            }
+            finally
+            {
+                if (File.Exists(tmp)) File.Delete(tmp);
+            }
+        }
+
+        private static void TestSettingsCorruptFallback()
+        {
+            string tmp = Path.Combine(Path.GetTempPath(), "snipdog_corrupt_" + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                File.WriteAllText(tmp, "{not valid json!!!");
+                var loaded = new SettingsStore(tmp).Load();
+                Assert(loaded.Shortcuts["global_capture"] == "Alt+Shift+S", "should fall back to defaults");
+            }
+            finally
+            {
+                if (File.Exists(tmp)) File.Delete(tmp);
+            }
+        }
+
+        private static void TestMakeFilenameCollisions()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "snipdog_fn_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                var dt = new DateTime(2026, 12, 29, 16, 45, 0);
+                string f1 = AppConfig.MakeFilename(dir, dt);
+                Assert(f1 == "SnipDog_20261229_164500.png", "unexpected f1: " + f1);
+                File.WriteAllText(Path.Combine(dir, f1), "x");
+
+                string f2 = AppConfig.MakeFilename(dir, dt);
+                Assert(f2 == "SnipDog_20261229_164500_2.png", "unexpected f2: " + f2);
+                File.WriteAllText(Path.Combine(dir, f2), "x");
+
+                string f3 = AppConfig.MakeFilename(dir, dt);
+                Assert(f3 == "SnipDog_20261229_164500_3.png", "unexpected f3: " + f3);
+            }
+            finally
+            {
+                Directory.Delete(dir, true);
+            }
+        }
+
+        private static void TestSingleInstanceMutex()
+        {
+            string name = "Local\\SnipDog_TestMutex_" + Guid.NewGuid().ToString("N");
+            using (var g1 = new SingleInstanceGuard(name))
+            using (var g2 = new SingleInstanceGuard(name))
+            {
+                Assert(g1.Acquire(), "first acquire should succeed");
+                Assert(!g2.Acquire(), "second acquire should fail");
+                g1.Release();
+                Assert(g2.Acquire(), "acquire after release should succeed");
+                g2.Release();
+            }
+        }
+
+        private static void TestSnapArrowAngles()
+        {
+            var start = new PointF(100, 100);
+            for (int deg = 0; deg < 360; deg += 45)
+            {
+                double rad = (deg + 10) * Math.PI / 180.0;
+                var end = new PointF(100 + (float)(Math.Cos(rad) * 80), 100 + (float)(Math.Sin(rad) * 80));
+                var snapped = GeometryHelper.SnapArrowEnd(start, end);
+                double actualDeg = Math.Atan2(snapped.Y - start.Y, snapped.X - start.X) * 180.0 / Math.PI;
+                double norm = (actualDeg + 360.0) % 360.0;
+                double diff = Math.Abs(norm - deg);
+                if (diff > 180) diff = 360 - diff;
+                Assert(diff < 0.5, "angle snap failed for " + deg + ", got " + norm);
+            }
+        }
+
+        private static void TestConstrainSquareQuadrants()
+        {
+            var o = new PointF(100, 100);
+            var q1 = GeometryHelper.ConstrainSquare(o, new PointF(160, 130));
+            var q2 = GeometryHelper.ConstrainSquare(o, new PointF(40, 130));
+            var q3 = GeometryHelper.ConstrainSquare(o, new PointF(40, 70));
+            var q4 = GeometryHelper.ConstrainSquare(o, new PointF(160, 70));
+            Assert(Math.Abs(q1.Width - 60) < 0.01 && Math.Abs(q1.Height - 60) < 0.01, "Q1 failed");
+            Assert(Math.Abs(q2.Width - 60) < 0.01 && Math.Abs(q2.Height - 60) < 0.01 && Math.Abs(q2.Left - 40) < 0.01, "Q2 failed");
+            Assert(Math.Abs(q3.Width - 60) < 0.01 && Math.Abs(q3.Top - 40) < 0.01, "Q3 failed");
+            Assert(Math.Abs(q4.Width - 60) < 0.01 && Math.Abs(q4.Top - 40) < 0.01, "Q4 failed");
+        }
+
+        private static void TestCanvasLoadAndExport()
+        {
+            using (var canvas = new SnipCanvas())
+            using (var img = MakeSampleImage(420, 280))
+            {
+                canvas.LoadImage(img, false);
+                Assert(canvas.HasImage, "expected HasImage");
+                Assert(canvas.ImageSize.Width == 420 && canvas.ImageSize.Height == 280, "size mismatch");
+                using (var exp = canvas.ExportImage())
+                {
+                    Assert(exp.Width == 420 && exp.Height == 280, "export size mismatch");
+                }
+            }
+        }
+
+        private static void TestArrowDrawAndHitTest()
+        {
+            using (var canvas = new SnipCanvas())
+            using (var img = MakeSampleImage())
+            {
+                canvas.LoadImage(img, false);
+                var arrow = new ArrowItem(new PointF(20, 20), new PointF(180, 180), "#E53935", 5);
+                canvas.UndoStack.Push(new AddItemCommand(canvas.Items, arrow));
+
+                Assert(arrow.HitTestHandle(new PointF(20, 20), 12f) == "start", "start handle hit failed");
+                Assert(arrow.HitTestHandle(new PointF(180, 180), 12f) == "end", "end handle hit failed");
+                Assert(arrow.HitTest(new PointF(100, 100), 12f), "body hit failed");
+
+                using (var exp = canvas.ExportImage())
+                {
+                    var px = exp.GetPixel(100, 100);
+                    Assert(px.R > 180 && px.G < 100, "expected red shaft pixel, got " + px);
+                }
+            }
+        }
+
+        private static void TestRectAndEllipseItems()
+        {
+            using (var canvas = new SnipCanvas())
+            using (var img = MakeSampleImage())
+            {
+                canvas.LoadImage(img, false);
+                var rect = new RectItem(new RectangleF(210, 30, 120, 80), "#2E7D32", 4);
+                var oval = new EllipseItem(new RectangleF(40, 200, 100, 70), "#1E88E5", 4);
+                canvas.UndoStack.Push(new AddItemCommand(canvas.Items, rect));
+                canvas.UndoStack.Push(new AddItemCommand(canvas.Items, oval));
+
+                Assert(rect.HitTestHandle(new PointF(210, 30), 12f) == "tl", "rect tl handle failed");
+                Assert(rect.HitTestHandle(new PointF(330, 110), 12f) == "br", "rect br handle failed");
+                Assert(oval.HitTest(new PointF(90, 200), 12f), "oval top hit failed");
+
+                using (var exp = canvas.ExportImage())
+                {
+                    var px = exp.GetPixel(260, 30);
+                    Assert(px.G > 100 && px.R < 90, "expected green rect edge, got " + px);
+                }
+            }
+        }
+
+        private static void TestStepBadgeIncrement()
+        {
+            using (var canvas = new SnipCanvas())
+            using (var img = MakeSampleImage())
+            {
+                canvas.LoadImage(img, false);
+                Assert(canvas.StepCounter == 1, "expected step 1");
+                canvas.ResetStepCounter(4);
+                Assert(canvas.StepCounter == 4, "expected step 4");
+                canvas.LoadImage(img, false);
+                Assert(canvas.StepCounter == 1, "expected reset to 1 on load");
+            }
+        }
+
+        private static void TestTextItemDrawAndStyle()
+        {
+            using (var canvas = new SnipCanvas())
+            using (var img = MakeSampleImage())
+            {
+                canvas.LoadImage(img, false);
+                var ti = new TextItem(new PointF(200, 220), "BUG #42", "#E53935", 20);
+                canvas.UndoStack.Push(new AddItemCommand(canvas.Items, ti));
+                var bounds = ti.GetBounds();
+                Assert(bounds.Width > 50 && bounds.Height > 20, "bad text bounds");
+                ti.ApplyStyle("#1E88E5", 9);
+                Assert(ti.ColorHex == "#1E88E5" && ti.FontSize == AppConfig.TextSizes["L"], "style update failed");
+                using (var exp = canvas.ExportImage())
+                {
+                    Assert(exp.Width == 400, "export failed");
+                }
+            }
+        }
+
+        private static void TestFastBlurInsideOnly()
+        {
+            using (var canvas = new SnipCanvas())
+            using (var orig = MakeSampleImage())
+            {
+                canvas.LoadImage(orig, false);
+                var blur = new BlurItem(new RectangleF(40, 40, 160, 120), () => canvas.BaseImage, 14);
+                canvas.UndoStack.Push(new AddItemCommand(canvas.Items, blur));
+
+                using (var exp = canvas.ExportImage())
+                {
+                    int changedInside = 0;
+                    for (int y = 55; y < 145; y += 5)
+                    {
+                        for (int x = 55; x < 185; x += 5)
+                        {
+                            if (exp.GetPixel(x, y).ToArgb() != orig.GetPixel(x, y).ToArgb())
+                                changedInside++;
+                        }
+                    }
+                    Assert(changedInside > 50, "expected blur to heavily modify checkerboard, changed=" + changedInside);
+
+                    // Outside blur box must remain byte-for-byte identical
+                    Assert(exp.GetPixel(320, 220).ToArgb() == orig.GetPixel(320, 220).ToArgb(), "outside blue marker was altered!");
+                    Assert(exp.GetPixel(10, 10).ToArgb() == orig.GetPixel(10, 10).ToArgb(), "outside corner was altered!");
+                }
+            }
+        }
+
+        private static void TestFastBlurPerformance()
+        {
+            using (var orig = MakeSampleImage(400, 300))
+            {
+                // Warmup JIT
+                using (var w = FastBlur.Apply(orig, new Rectangle(0, 0, 400, 300), 14)) { }
+                var sw = Stopwatch.StartNew();
+                using (var res = FastBlur.Apply(orig, new Rectangle(0, 0, 400, 300), 14))
+                {
+                    sw.Stop();
+                    Assert(res != null && res.Width == 400, "blur failed");
+                    Assert(sw.ElapsedMilliseconds < 25, "blur too slow: " + sw.ElapsedMilliseconds + "ms");
+                }
+            }
+        }
+
+        private static void TestUndoStackLifecycle()
+        {
+            var stack = new UndoStack();
+            var list = new List<AnnotationItem>();
+            var a = new ArrowItem(new PointF(0, 0), new PointF(50, 50));
+            var b = new RectItem(new RectangleF(10, 10, 50, 50));
+            var c = new EllipseItem(new RectangleF(20, 20, 50, 50));
+            stack.Push(new AddItemCommand(list, a));
+            stack.Push(new AddItemCommand(list, b));
+            Assert(list.Count == 2 && stack.CanUndo && !stack.CanRedo, "after 2 pushes");
+            stack.Undo();
+            Assert(list.Count == 1 && stack.CanRedo, "after undo");
+            stack.Redo();
+            Assert(list.Count == 2 && !stack.CanRedo, "after redo");
+            stack.Undo();
+            stack.Push(new AddItemCommand(list, c));
+            Assert(list.Count == 2 && !stack.CanRedo, "new branch should truncate redo");
+        }
+
+        private static void TestCropAndUndo()
+        {
+            using (var canvas = new SnipCanvas())
+            using (var img = MakeSampleImage(400, 300))
+            {
+                canvas.LoadImage(img, false);
+                var arrow = new ArrowItem(new PointF(10, 10), new PointF(90, 90));
+                canvas.UndoStack.Push(new AddItemCommand(canvas.Items, arrow));
+
+                var oldBase = canvas.BaseImage.Clone(new Rectangle(0, 0, 400, 300), PixelFormat.Format32bppArgb);
+                var cropRect = new Rectangle(50, 40, 200, 150);
+                var newBase = canvas.ExportImage().Clone(cropRect, PixelFormat.Format32bppArgb);
+                var oldItems = new List<AnnotationItem>(canvas.Items);
+                canvas.UndoStack.Push(new CropCommand(canvas, cropRect, oldBase, newBase, oldItems));
+
+                Assert(canvas.ImageSize.Width == 200 && canvas.ImageSize.Height == 150, "cropped size wrong");
+                Assert(canvas.Items.Count == 0, "items should be flattened on crop");
+
+                canvas.UndoStack.Undo();
+                Assert(canvas.ImageSize.Width == 400 && canvas.ImageSize.Height == 300, "undo crop size wrong");
+                Assert(canvas.Items.Count == 1, "undo crop should restore items");
+            }
+        }
+
+        private static void TestStyleChangeUndo()
+        {
+            var arrow = new ArrowItem(new PointF(0, 0), new PointF(50, 50), "#E53935", 5);
+            var stack = new UndoStack();
+            stack.Push(new StyleChangeCommand(arrow, "#1E88E5", 9));
+            Assert(arrow.ColorHex == "#1E88E5" && arrow.StrokeWidth == 9, "style not applied");
+            stack.Undo();
+            Assert(arrow.ColorHex == "#E53935" && arrow.StrokeWidth == 5, "style not undone");
+        }
+
+        private static void TestDeleteAndUndo()
+        {
+            var list = new List<AnnotationItem>();
+            var r = new RectItem(new RectangleF(10, 10, 50, 50)) { Selected = true };
+            var stack = new UndoStack();
+            stack.Push(new AddItemCommand(list, r));
+            stack.Push(new RemoveItemsCommand(list, new[] { r }));
+            Assert(list.Count == 0, "should be removed");
+            stack.Undo();
+            Assert(list.Count == 1, "should be restored");
+        }
+
+        private static void TestMoveUndo()
+        {
+            var r = new RectItem(new RectangleF(10, 20, 50, 50));
+            var stack = new UndoStack();
+            stack.Push(new MoveItemCommand(r, 30, -5));
+            Assert(Math.Abs(r.Rect.X - 40) < 0.01 && Math.Abs(r.Rect.Y - 15) < 0.01, "move failed");
+            stack.Undo();
+            Assert(Math.Abs(r.Rect.X - 10) < 0.01 && Math.Abs(r.Rect.Y - 20) < 0.01, "move undo failed");
+        }
+
+        private static void TestModifyArrowUndo()
+        {
+            var a = new ArrowItem(new PointF(0, 0), new PointF(50, 50));
+            var stack = new UndoStack();
+            stack.Push(new ModifyArrowCommand(a, a.Start, a.End, new PointF(10, 10), new PointF(90, 20)));
+            Assert(a.End.X == 90, "arrow modify failed");
+            stack.Undo();
+            Assert(a.End.X == 50, "arrow modify undo failed");
+        }
+
+        private static void TestModifyRectUndo()
+        {
+            using (var orig = MakeSampleImage())
+            {
+                var b = new BlurItem(new RectangleF(40, 40, 80, 80), () => orig, 10);
+                var stack = new UndoStack();
+                stack.Push(new ModifyRectCommand(b, b.Rect, new RectangleF(40, 40, 120, 100)));
+                Assert(b.Rect.Width == 120, "rect modify failed");
+                stack.Undo();
+                Assert(b.Rect.Width == 80, "rect modify undo failed");
+            }
+        }
+
+        private static Bitmap MakeLongDoc(int width, int totalH)
+        {
+            var doc = new Bitmap(width, totalH, PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(doc))
+            {
+                g.Clear(Color.White);
+                using (var font = new Font("Consolas", 14f, FontStyle.Bold))
+                {
+                    for (int y = 0; y < totalH; y += 28)
+                    {
+                        var rowColor = Color.FromArgb((y * 13) % 200 + 20, (y * 7) % 180 + 30, (y * 29) % 180 + 30);
+                        using (var br = new SolidBrush(rowColor))
+                        {
+                            g.FillRectangle(br, 24, y + 4, 30, 18);
+                        }
+                        g.DrawString(string.Format("ROW {0:000} :: SnipDog Scroll Test Data #{1}", y / 28, y * 3), font, Brushes.Black, 64, y + 3);
+                    }
+                }
+            }
+            return doc;
+        }
+
+        private static Bitmap CropFrame(Bitmap doc, int y, int h, int headerH = 0, int footerH = 0, int scrollbarThumbY = -1)
+        {
+            var frame = new Bitmap(doc.Width, h, PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(frame))
+            {
+                g.DrawImage(doc, new Rectangle(0, 0, doc.Width, h), new Rectangle(0, y, doc.Width, h), GraphicsUnit.Pixel);
+                if (headerH > 0)
+                {
+                    using (var hb = new SolidBrush(ColorTranslator.FromHtml("#1E293B")))
+                        g.FillRectangle(hb, 0, 0, doc.Width, headerH);
+                    using (var font = new Font("Segoe UI", 12f, FontStyle.Bold))
+                        g.DrawString("STICKY HEADER BAR", font, Brushes.White, 16, 8);
+                }
+                if (footerH > 0)
+                {
+                    using (var fb = new SolidBrush(ColorTranslator.FromHtml("#334155")))
+                        g.FillRectangle(fb, 0, h - footerH, doc.Width, footerH);
+                    using (var font = new Font("Segoe UI", 10f, FontStyle.Bold))
+                        g.DrawString("STICKY FOOTER", font, Brushes.White, 16, h - footerH + 6);
+                }
+                if (scrollbarThumbY >= 0)
+                {
+                    g.FillRectangle(Brushes.LightGray, doc.Width - 14, 0, 14, h);
+                    g.FillRectangle(Brushes.DimGray, doc.Width - 12, scrollbarThumbY, 10, 40);
+                }
+            }
+            return frame;
+        }
+
+        private static void TestScrollSingleFrame()
+        {
+            using (var doc = MakeLongDoc(360, 260))
+            using (var f0 = CropFrame(doc, 0, 260))
+            using (var stitched = ScrollStitcher.StitchFrames(new[] { f0 }))
+            {
+                Assert(stitched != null && stitched.Width == 360 && stitched.Height == 260, "single frame mismatch");
+            }
+        }
+
+        private static void TestScrollBasicStitch()
+        {
+            using (var doc = MakeLongDoc(360, 560))
+            using (var f0 = CropFrame(doc, 0, 240))
+            using (var f1 = CropFrame(doc, 100, 240))
+            using (var f2 = CropFrame(doc, 200, 240))
+            using (var stitched = ScrollStitcher.StitchFrames(new[] { f0, f1, f2 }))
+            {
+                Assert(stitched != null, "stitched null");
+                Assert(stitched.Width == 360, "width mismatch");
+                Assert(Math.Abs(stitched.Height - 440) <= 2, "expected height ~440, got " + stitched.Height);
+            }
+        }
+
+        private static void TestScrollStickyHeaderFooter()
+        {
+            using (var doc = MakeLongDoc(380, 620))
+            using (var f0 = CropFrame(doc, 0, 280, headerH: 36, footerH: 28))
+            using (var f1 = CropFrame(doc, 90, 280, headerH: 36, footerH: 28))
+            using (var f2 = CropFrame(doc, 180, 280, headerH: 36, footerH: 28))
+            using (var stitched = ScrollStitcher.StitchFrames(new[] { f0, f1, f2 }))
+            {
+                Assert(stitched != null, "stitched null");
+                Assert(Math.Abs(stitched.Height - 460) <= 3, "expected height ~460 (sticky once), got " + stitched.Height);
+            }
+        }
+
+        private static void TestScrollScrollbarImmunity()
+        {
+            using (var doc = MakeLongDoc(400, 560))
+            using (var f0 = CropFrame(doc, 0, 240, scrollbarThumbY: 10))
+            using (var f1 = CropFrame(doc, 80, 240, scrollbarThumbY: 70))
+            using (var f2 = CropFrame(doc, 160, 240, scrollbarThumbY: 140))
+            using (var stitched = ScrollStitcher.StitchFrames(new[] { f0, f1, f2 }))
+            {
+                Assert(stitched != null && Math.Abs(stitched.Height - 400) <= 2, "expected ~400, got " + (stitched != null ? stitched.Height : -1));
+            }
+        }
+
+        private static void TestScrollDropsDuplicateTail()
+        {
+            using (var doc = MakeLongDoc(360, 480))
+            using (var f0 = CropFrame(doc, 0, 240))
+            using (var f1 = CropFrame(doc, 100, 240))
+            using (var f2 = CropFrame(doc, 100, 240))
+            using (var f3 = CropFrame(doc, 100, 240))
+            using (var stitched = ScrollStitcher.StitchFrames(new[] { f0, f1, f2, f3 }))
+            {
+                Assert(stitched != null && Math.Abs(stitched.Height - 340) <= 2, "expected ~340, got " + (stitched != null ? stitched.Height : -1));
+            }
+        }
+
+        private static void TestScrollBlankBandSafety()
+        {
+            using (var blank1 = new Bitmap(300, 240, PixelFormat.Format32bppArgb))
+            using (var blank2 = new Bitmap(300, 240, PixelFormat.Format32bppArgb))
+            {
+                using (var g = Graphics.FromImage(blank1)) g.Clear(Color.White);
+                using (var g = Graphics.FromImage(blank2)) g.Clear(Color.White);
+                using (var stitched = ScrollStitcher.StitchFrames(new[] { blank1, blank2 }))
+                {
+                    Assert(stitched != null && stitched.Height == 240, "uniform blank frames must not grow height");
+                }
+            }
+        }
+
+        private static void TestPiiDetectorPatterns()
+        {
+            Assert(PiiDetector.MatchCategory("jane.doe@example.com") == "Email", "email failed");
+            Assert(PiiDetector.MatchCategory("sk-abc1234567890XYZ") == "API Key", "openai key failed");
+            Assert(PiiDetector.MatchCategory("ghp_1234567890abcdef1234") == "API Key", "ghp token failed");
+            Assert(PiiDetector.MatchCategory("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0") == "Bearer/JWT", "jwt failed");
+            Assert(PiiDetector.MatchCategory("192.168.10.25") == "IPv4", "ipv4 failed");
+            Assert(PiiDetector.MatchCategory("4111-1111-1111-1111") == "Card/SSN", "card failed");
+            Assert(PiiDetector.MatchCategory("hello") == null, "false positive on hello");
+        }
+
+        private static void TestPiiDetectorSpacedPhone()
+        {
+            var words = new List<OcrWordBox>
+            {
+                new OcrWordBox { Text = "Call", Bounds = new RectangleF(10, 10, 30, 16) },
+                new OcrWordBox { Text = "+63", Bounds = new RectangleF(46, 10, 28, 16) },
+                new OcrWordBox { Text = "917", Bounds = new RectangleF(78, 10, 28, 16) },
+                new OcrWordBox { Text = "555", Bounds = new RectangleF(110, 10, 28, 16) },
+                new OcrWordBox { Text = "1234", Bounds = new RectangleF(142, 10, 36, 16) },
+            };
+            var found = PiiDetector.FindSensitiveRegions(words);
+            Assert(found.Count >= 1 && found[0].Category == "Phone", "expected spaced phone detection");
+        }
+
+        private static void TestOfflineOcr()
+        {
+            string lang;
+            if (!SnipDogOcr.IsEngineAvailable(out lang))
+            {
+                Console.WriteLine("    (skipped OCR assertion: " + lang + ")");
+                return;
+            }
+
+            using (var bmp = new Bitmap(600, 140, PixelFormat.Format32bppArgb))
+            {
+                using (var g = Graphics.FromImage(bmp))
+                {
+                    g.Clear(Color.White);
+                    using (var font = new Font("Segoe UI", 28f, FontStyle.Bold))
+                    {
+                        g.DrawString("SNIPDOG OCR TEST 2026", font, Brushes.Black, 24, 42);
+                    }
+                }
+                var res = SnipDogOcr.RecognizeSync(bmp);
+                Assert(res.Success, "OCR failed: " + res.ErrorMessage);
+                string upper = res.Text.ToUpperInvariant();
+                Assert(upper.Contains("SNIPDOG") && upper.Contains("2026"), "unexpected OCR text: '" + res.Text + "'");
+                Assert(res.Words.Count >= 3, "expected word bounding boxes");
+            }
+        }
+
+        private static void TestUpdaterSemVer()
+        {
+            Assert(GitHubUpdater.CompareSemVer("1.0.0", "1.0.1") < 0, "patch upgrade failed");
+            Assert(GitHubUpdater.CompareSemVer("1.0.0", "v1.1.0") < 0, "minor v-prefix failed");
+            Assert(GitHubUpdater.CompareSemVer("1.9.9", "2.0.0") < 0, "major upgrade failed");
+            Assert(GitHubUpdater.CompareSemVer("v1.0.0", "1.0.0") == 0, "equal version failed");
+            Assert(GitHubUpdater.CompareSemVer("2.0.0", "1.9.9") > 0, "downgrade check failed");
+            Assert(GitHubUpdater.CompareSemVer("1.0.0-beta", "1.0.0") < 0, "prerelease check failed");
+            Assert(GitHubUpdater.CompareSemVer("1.0.0", "not-a-ver") == 0, "invalid tag check failed");
+        }
+
+        private static void TestUpdaterParsePrefersExe()
+        {
+            string json = "{\"tag_name\":\"v1.2.3\",\"html_url\":\"https://github.com/a/b/releases/v1.2.3\",\"body\":\"Faster!\",\"draft\":false,\"prerelease\":false,\"assets\":["
+                + "{\"name\":\"SnipDog-Portable.zip\",\"browser_download_url\":\"https://dl/SnipDog-Portable.zip\",\"size\":5000},"
+                + "{\"name\":\"SnipDog.exe\",\"browser_download_url\":\"https://dl/SnipDog.exe\",\"size\":1200}]}";
+            var info = GitHubUpdater.ParseReleaseJson(json);
+            Assert(string.IsNullOrEmpty(info.ErrorMessage), "unexpected error: " + info.ErrorMessage);
+            Assert(info.TagName == "v1.2.3", "tag mismatch");
+            Assert(info.AssetName == "SnipDog.exe", "should prefer exe over zip");
+            Assert(info.AssetSize == 1200, "size mismatch");
+        }
+
+        private static void TestUpdaterParseFallbackZip()
+        {
+            string json = "{\"tag_name\":\"v1.3.0\",\"assets\":[{\"name\":\"SnipDog-v1.3.0.zip\",\"browser_download_url\":\"https://dl/SnipDog.zip\",\"size\":9000}]}";
+            var info = GitHubUpdater.ParseReleaseJson(json);
+            Assert(info.AssetName == "SnipDog-v1.3.0.zip", "should fallback to zip");
+        }
+
+        private static void TestUpdaterParseInvalid()
+        {
+            Assert(!string.IsNullOrEmpty(GitHubUpdater.ParseReleaseJson("").ErrorMessage), "empty should error");
+            Assert(!string.IsNullOrEmpty(GitHubUpdater.ParseReleaseJson("{broken").ErrorMessage), "invalid should error");
+        }
+
+        private static void TestUpdaterMockHttpNewer()
+        {
+            string json = "{\"tag_name\":\"v1.5.0\",\"assets\":[{\"name\":\"SnipDog.exe\",\"browser_download_url\":\"https://dl/SnipDog.exe\",\"size\":1000}]}";
+            var info = GitHubUpdater.CheckForUpdateAsync("placson07/snipdog-releases", "1.0.0", url => Task.FromResult(json)).GetAwaiter().GetResult();
+            Assert(info.UpdateAvailable && info.TagName == "v1.5.0", "expected update available");
+        }
+
+        private static void TestUpdaterMockHttpSkipsPrerelease()
+        {
+            string json = "{\"tag_name\":\"v2.0.0-rc1\",\"prerelease\":true,\"assets\":[]}";
+            var info = GitHubUpdater.CheckForUpdateAsync("placson07/snipdog-releases", "1.0.0", url => Task.FromResult(json)).GetAwaiter().GetResult();
+            Assert(!info.UpdateAvailable, "should skip prerelease");
+        }
+
+        private static void TestUpdaterPeHeaderValidation()
+        {
+            byte[] good = new byte[64];
+            good[0] = (byte)'M'; good[1] = (byte)'Z';
+            byte[] bad = new byte[64];
+            bad[0] = (byte)'P'; bad[1] = (byte)'K';
+            Assert(GitHubUpdater.IsValidPeHeader(good), "expected MZ valid");
+            Assert(!GitHubUpdater.IsValidPeHeader(bad), "expected PK invalid");
+            Assert(!GitHubUpdater.IsValidPeHeader(new byte[10]), "expected short buffer invalid");
+        }
+
+        private static void TestUpdaterApplyScript()
+        {
+            string s = GitHubUpdater.BuildApplyScript(1234, @"C:\tmp\new.exe", @"C:\app\SnipDog.exe", @"C:\app\SnipDog.exe.bak");
+            Assert(s.Contains("1234"), "missing PID");
+            Assert(s.Contains(@"C:\app\SnipDog.exe.bak"), "missing backup");
+            Assert(s.Contains("if errorlevel 1"), "missing rollback guard");
+            Assert(s.Contains("--updated"), "missing --updated relaunch");
+        }
+
+        private static void TestThemePalettes()
+        {
+            var light = ThemeManager.CreateLight();
+            var dark = ThemeManager.CreateDark();
+            Assert(!light.IsDark && dark.IsDark, "IsDark flags wrong");
+            Assert(light.WindowBg.ToArgb() != dark.WindowBg.ToArgb(), "Light/Dark backgrounds must differ");
+            Assert(light.TextPrimary.ToArgb() != light.WindowBg.ToArgb(), "Light text must contrast bg");
+            Assert(dark.TextPrimary.ToArgb() != dark.WindowBg.ToArgb(), "Dark text must contrast bg");
+            Assert(ThemeManager.NormalizeMode("LIGHT") == "light", "normalize light failed");
+            Assert(ThemeManager.NormalizeMode("bogus") == "system", "normalize fallback failed");
+            Assert(ThemeManager.IsLightColor(Color.White) && !ThemeManager.IsLightColor(ColorTranslator.FromHtml("#1F2937")),
+                "IsLightColor check failed");
+        }
+
+        private static void TestMatchesShortcut()
+        {
+            var q = new System.Windows.Forms.KeyEventArgs(System.Windows.Forms.Keys.Q);
+            var ctrlShiftO = new System.Windows.Forms.KeyEventArgs(
+                System.Windows.Forms.Keys.O | System.Windows.Forms.Keys.Control | System.Windows.Forms.Keys.Shift);
+            Assert(EditorForm.MatchesShortcut(q, "Q"), "single key Q should match");
+            Assert(!EditorForm.MatchesShortcut(q, "A"), "Q must not match A");
+            Assert(EditorForm.MatchesShortcut(ctrlShiftO, "Ctrl+Shift+O"), "Ctrl+Shift+O should match");
+            Assert(!EditorForm.MatchesShortcut(ctrlShiftO, "Ctrl+O"), "Ctrl+Shift+O must not match Ctrl+O");
+        }
+
+        private static void TestClipboardDataObject()
+        {
+            using (var bmp = MakeSampleImage(120, 80))
+            {
+                var data = ClipboardHelper.BuildImageDataObject(bmp);
+                Assert(data.GetDataPresent(System.Windows.Forms.DataFormats.Bitmap), "missing Bitmap format");
+                Assert(data.GetDataPresent("PNG"), "missing PNG format");
+                var pngObj = data.GetData("PNG") as MemoryStream;
+                Assert(pngObj != null && pngObj.Length > 8, "PNG stream empty");
+                byte[] header = new byte[8];
+                pngObj.Position = 0;
+                int read = pngObj.Read(header, 0, 8);
+                Assert(read == 8 && header[0] == 0x89 && header[1] == (byte)'P' && header[2] == (byte)'N' && header[3] == (byte)'G',
+                    "invalid PNG magic header in clipboard stream");
+            }
+        }
+
+        private static void TestSettingsFormLayout()
+        {
+            using (var dlg = new SettingsForm(new AppSettings()))
+            {
+                dlg.CreateControl();
+                dlg.PerformLayout();
+                CheckButtonsNotClipped(dlg);
+                CheckControlsInsideGroupBoxes(dlg);
+            }
+        }
+
+        private static void CheckButtonsNotClipped(System.Windows.Forms.Control parent)
+        {
+            foreach (System.Windows.Forms.Control c in parent.Controls)
+            {
+                var btn = c as System.Windows.Forms.Button;
+                if (btn != null && !string.IsNullOrEmpty(btn.Text))
+                {
+                    var textSz = System.Windows.Forms.TextRenderer.MeasureText(btn.Text, btn.Font);
+                    Assert(btn.Width >= textSz.Width,
+                        string.Format("Button '{0}' clipped: width={1} < text={2}", btn.Text, btn.Width, textSz.Width));
+                    Assert(btn.Height >= textSz.Height,
+                        string.Format("Button '{0}' vertically clipped: height={1} < text={2}", btn.Text, btn.Height, textSz.Height));
+                }
+                CheckButtonsNotClipped(c);
+            }
+        }
+
+        private static void CheckControlsInsideGroupBoxes(System.Windows.Forms.Control parent)
+        {
+            foreach (System.Windows.Forms.Control c in parent.Controls)
+            {
+                var gb = c as System.Windows.Forms.GroupBox;
+                if (gb != null)
+                {
+                    foreach (System.Windows.Forms.Control child in gb.Controls)
+                    {
+                        Assert(child.Right <= gb.ClientSize.Width + 2,
+                            string.Format("Child in GroupBox '{0}' overflows: right={1} > width={2}",
+                                gb.Text, child.Right, gb.ClientSize.Width));
+                    }
+                }
+                CheckControlsInsideGroupBoxes(c);
+            }
+        }
+
+        private static void TestReadOnlyMode()
+        {
+            using (var canvas = new SnipCanvas())
+            using (var img = MakeSampleImage(320, 240))
+            {
+                canvas.LoadImage(img, false);
+                var arrow = new ArrowItem(new PointF(10, 10), new PointF(90, 90), "#E53935", 5) { Selected = true };
+                canvas.UndoStack.Push(new AddItemCommand(canvas.Items, arrow));
+
+                bool eventFired = false;
+                canvas.ReadOnlyChanged += locked => { if (locked) eventFired = true; };
+                canvas.SetReadOnly(true);
+
+                Assert(canvas.ReadOnly && eventFired, "expected ReadOnly enabled and event fired");
+                Assert(!arrow.Selected, "entering ReadOnly should clear selection");
+
+                // Attempt blocked mutations
+                arrow.Selected = true;
+                canvas.DeleteSelected();
+                Assert(canvas.Items.Count == 1, "ReadOnly must block DeleteSelected");
+
+                canvas.AddAutoRedactRegions(new[] { new RectangleF(20, 20, 60, 40) });
+                Assert(canvas.Items.Count == 1, "ReadOnly must block AddAutoRedactRegions");
+
+                Assert(!canvas.ApplyCrop(), "ReadOnly must block ApplyCrop");
+
+                // Export must still work
+                using (var exp = canvas.ExportImage())
+                {
+                    Assert(exp != null && exp.Width == 320 && exp.Height == 240, "ReadOnly must allow ExportImage");
+                }
+            }
+        }
+
+        private static void TestOptionCIconColors()
+        {
+            using (var bmp = IconFactory.BuildPoodleBitmap(64, false))
+            {
+                var bg = bmp.GetPixel(10, 10);
+                var collar = bmp.GetPixel(24, 51);
+                Assert(bg.R > 240 && bg.G > 240 && bg.B > 240, "expected white badge background, got " + bg);
+                Assert(collar.R > 200 && collar.G < 90 && collar.B < 90, "expected red collar at (24,51), got " + collar);
+            }
+        }
+
+        private static void TestUpdateBadgeIcon()
+        {
+            using (var plain = IconFactory.BuildPoodleBitmap(64, false))
+            using (var badged = IconFactory.BuildPoodleBitmap(64, true))
+            {
+                var pPlain = plain.GetPixel(50, 14);
+                var pBadge = badged.GetPixel(50, 14);
+                Assert(pBadge.R > 200 && pBadge.G < 100 && pBadge.B < 100, "expected red dot at (50,14), got " + pBadge);
+                Assert(pBadge.ToArgb() != pPlain.ToArgb(), "badged icon should differ from plain icon");
+            }
+        }
+    }
+}
