@@ -4,7 +4,7 @@ A lightweight, single-file Windows screenshot, annotation, scrolling capture, an
 
 ## Download
 
-Grab the latest build from [Releases](https://github.com/placson07/snipdog-releases/releases/latest):
+Grab the latest build from [Releases](https://github.com/placson07/snipdog/releases/latest):
 
 - **`SnipDog-v1.0.9.zip`** (recommended for sharing — contains `SnipDog.exe` + `README.txt`)
 - **`SnipDog.exe`** (direct single-file download)
@@ -45,6 +45,7 @@ This compiles `dist\SnipDog.exe`, runs all 57 automated tests, and verifies the 
 - All OCR runs locally on your PC via Windows's built-in OCR engine.
 - Only network call is checking GitHub Releases for updates (can be turned off in Settings).
 - Every release includes a verified SHA-256 checksum.
+- See the full [Privacy Policy](PRIVACY.md).
 
 ## License & Support
 

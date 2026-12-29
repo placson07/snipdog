@@ -1,5 +1,7 @@
 param(
-    [string]$OutExe = ""
+    [string]$OutExe = "",
+    [switch]$StoreBuild,
+    [switch]$SkipTests
 )
 $ErrorActionPreference = "Stop"
 
@@ -51,9 +53,12 @@ $Refs = @(
 )
 
 $SrcFiles = Get-ChildItem -Path $SrcDir -Filter "*.cs" | ForEach-Object { $_.FullName }
-$ExePath = if ([string]::IsNullOrWhiteSpace($OutExe)) { Join-Path $DistDir "SnipDog.exe" } else { $OutExe }
+$DefaultExeName = if ($StoreBuild) { "SnipDog-Store.exe" } else { "SnipDog.exe" }
+$ExePath = if ([string]::IsNullOrWhiteSpace($OutExe)) { Join-Path $DistDir $DefaultExeName } else { $OutExe }
+$OutDir = Split-Path -Parent $ExePath
+if ($OutDir -and -not (Test-Path $OutDir)) { New-Item -ItemType Directory -Force -Path $OutDir | Out-Null }
 
-Write-Host "`n[1/4] Compiling $ExePath ..."
+Write-Host "`n[1/4] Compiling $ExePath (StoreBuild=$StoreBuild) ..."
 $AppArgs = @(
     "/nologo",
     "/target:winexe",
@@ -63,6 +68,9 @@ $AppArgs = @(
     "/out:$ExePath",
     "/win32manifest:$SrcDir\app.manifest"
 ) + $Refs
+if ($StoreBuild) {
+    $AppArgs += "/define:STORE_BUILD"
+}
 if (Test-Path $IconPath) {
     $AppArgs += "/win32icon:$IconPath"
 }
@@ -77,28 +85,32 @@ $ExeInfo = Get-Item $ExePath
 $ExeKb = [math]::Round($ExeInfo.Length / 1024.0, 1)
 Write-Host "Built $ExePath ($ExeKb KB)"
 
-Write-Host "`n[2/4] Compiling test suite ..."
-$TestExe = Join-Path $BuildDir "SnipDog.Tests.exe"
-$TestSrcs = @($SrcFiles) + (Join-Path $TestDir "SnipDogTests.cs")
-$TestArgs = @(
-    "/nologo",
-    "/target:exe",
-    "/optimize+",
-    "/unsafe+",
-    "/platform:anycpu",
-    "/main:SnipDog.Tests.TestRunner",
-    "/out:$TestExe"
-) + $Refs + $TestSrcs
+if (-not $SkipTests) {
+    Write-Host "`n[2/4] Compiling test suite ..."
+    $TestExe = Join-Path $BuildDir "SnipDog.Tests.exe"
+    $TestSrcs = @($SrcFiles) + (Join-Path $TestDir "SnipDogTests.cs")
+    $TestArgs = @(
+        "/nologo",
+        "/target:exe",
+        "/optimize+",
+        "/unsafe+",
+        "/platform:anycpu",
+        "/main:SnipDog.Tests.TestRunner",
+        "/out:$TestExe"
+    ) + $Refs + $TestSrcs
 
-& $Csc @TestArgs
-if ($LASTEXITCODE -ne 0) {
-    throw "SnipDog.Tests.exe compilation failed with exit code $LASTEXITCODE"
-}
+    & $Csc @TestArgs
+    if ($LASTEXITCODE -ne 0) {
+        throw "SnipDog.Tests.exe compilation failed with exit code $LASTEXITCODE"
+    }
 
-Write-Host "`n[3/4] Running automated test suite ..."
-& $TestExe
-if ($LASTEXITCODE -ne 0) {
-    throw "Automated tests failed with exit code $LASTEXITCODE"
+    Write-Host "`n[3/4] Running automated test suite ..."
+    & $TestExe
+    if ($LASTEXITCODE -ne 0) {
+        throw "Automated tests failed with exit code $LASTEXITCODE"
+    }
+} else {
+    Write-Host "`n[2/4] & [3/4] Skipping unit test suite (-SkipTests)."
 }
 
 Write-Host "`n[4/4] Running compiled SnipDog.exe --self-test ..."

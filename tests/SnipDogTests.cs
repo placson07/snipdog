@@ -232,9 +232,10 @@ namespace SnipDog.Tests
             string tmp = Path.Combine(Path.GetTempPath(), "snipdog_legacy_" + Guid.NewGuid().ToString("N") + ".json");
             try
             {
-                File.WriteAllText(tmp, "{\"update_repo\":\"placson07/snipdog\",\"auto_check_updates\":true}");
+                File.WriteAllText(tmp, "{\"update_repo\":\"placson07/snipdog-releases\",\"auto_check_updates\":true}");
                 var loaded = new SettingsStore(tmp).Load();
-                Assert(loaded.UpdateRepo == "placson07/snipdog-releases", "expected auto-migration to snipdog-releases, got " + loaded.UpdateRepo);
+                Assert(AppConfig.DefaultUpdateRepo == "placson07/snipdog", "expected DefaultUpdateRepo to be placson07/snipdog, got " + AppConfig.DefaultUpdateRepo);
+                Assert(loaded.UpdateRepo == "placson07/snipdog", "expected auto-migration to placson07/snipdog, got " + loaded.UpdateRepo);
             }
             finally
             {
@@ -777,14 +778,14 @@ namespace SnipDog.Tests
         private static void TestUpdaterMockHttpNewer()
         {
             string json = "{\"tag_name\":\"v1.5.0\",\"assets\":[{\"name\":\"SnipDog.exe\",\"browser_download_url\":\"https://dl/SnipDog.exe\",\"size\":1000}]}";
-            var info = GitHubUpdater.CheckForUpdateAsync("placson07/snipdog-releases", "1.0.0", url => Task.FromResult(json)).GetAwaiter().GetResult();
+            var info = GitHubUpdater.CheckForUpdateAsync("placson07/snipdog", "1.0.0", url => Task.FromResult(json)).GetAwaiter().GetResult();
             Assert(info.UpdateAvailable && info.TagName == "v1.5.0", "expected update available");
         }
 
         private static void TestUpdaterMockHttpSkipsPrerelease()
         {
             string json = "{\"tag_name\":\"v2.0.0-rc1\",\"prerelease\":true,\"assets\":[]}";
-            var info = GitHubUpdater.CheckForUpdateAsync("placson07/snipdog-releases", "1.0.0", url => Task.FromResult(json)).GetAwaiter().GetResult();
+            var info = GitHubUpdater.CheckForUpdateAsync("placson07/snipdog", "1.0.0", url => Task.FromResult(json)).GetAwaiter().GetResult();
             Assert(!info.UpdateAvailable, "should skip prerelease");
         }
 

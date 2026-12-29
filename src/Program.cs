@@ -133,8 +133,11 @@ namespace SnipDog
             _editor.NewSnipRequested += BeginRegionCapture;
             _editor.ScrollSnipRequested += BeginScrollCapture;
             _editor.SettingsChanged += OnSettingsChanged;
-            _editor.CheckUpdateRequested += repo => GitHubUpdater.CheckForUpdateAsync(repo, AppConfig.Version);
-            _editor.ApplyUpdateRequested += OnApplyUpdate;
+            if (!AppConfig.IsStoreBuild)
+            {
+                _editor.CheckUpdateRequested += repo => GitHubUpdater.CheckForUpdateAsync(repo, AppConfig.Version);
+                _editor.ApplyUpdateRequested += OnApplyUpdate;
+            }
 
             _overlay.Captured += bmp => OnSnipCompleted(bmp);
             _overlay.RegionSelected += (rect, bmp) => _scrollCtrl.Start(rect, bmp);
@@ -159,7 +162,10 @@ namespace SnipDog
             menu.Items.Add("Scroll Capture (" + GetShortcut("global_scroll_capture") + ")", null, (s, e) => BeginScrollCapture());
             menu.Items.Add("Open Editor", null, (s, e) => ShowEditor());
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("Check for Updates", null, async (s, e) => await ManualUpdateCheckAsync());
+            if (!AppConfig.IsStoreBuild)
+            {
+                menu.Items.Add("Check for Updates", null, async (s, e) => await ManualUpdateCheckAsync());
+            }
             menu.Items.Add("Exit SnipDog", null, (s, e) => ExitApp());
 
             _tray = new NotifyIcon
@@ -180,7 +186,7 @@ namespace SnipDog
 
             _periodicUpdateTimer = new Timer { Interval = 4 * 60 * 60 * 1000 }; // 4 hours
             _periodicUpdateTimer.Tick += async (s, e) => await SilentPeriodicUpdateCheckAsync();
-            if (_settings.AutoCheckUpdates && !skipAutoUpdate)
+            if (!AppConfig.IsStoreBuild && _settings.AutoCheckUpdates && !skipAutoUpdate)
             {
                 var _ = SilentStartupUpdateCheckAsync();
                 _periodicUpdateTimer.Start();
@@ -258,12 +264,14 @@ namespace SnipDog
 
         private async Task SilentStartupUpdateCheckAsync()
         {
+            if (AppConfig.IsStoreBuild) return;
             await Task.Delay(2500);
             await SilentPeriodicUpdateCheckAsync();
         }
 
         private async Task SilentPeriodicUpdateCheckAsync()
         {
+            if (AppConfig.IsStoreBuild) return;
             try
             {
                 var info = await GitHubUpdater.CheckForUpdateAsync(_settings.UpdateRepo, AppConfig.Version);
@@ -285,6 +293,7 @@ namespace SnipDog
 
         private async Task ManualUpdateCheckAsync()
         {
+            if (AppConfig.IsStoreBuild) return;
             var info = await GitHubUpdater.CheckForUpdateAsync(_settings.UpdateRepo, AppConfig.Version);
             ShowEditor();
             if (!string.IsNullOrEmpty(info.ErrorMessage))
@@ -303,6 +312,7 @@ namespace SnipDog
 
         private async void OnApplyUpdate(UpdateInfo info)
         {
+            if (AppConfig.IsStoreBuild) return;
             try
             {
                 _editor.ShowToast("Downloading update " + info.TagName + "…", 20000);

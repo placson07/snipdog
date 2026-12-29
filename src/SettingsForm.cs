@@ -161,66 +161,82 @@ namespace SnipDog
             _bodyPanel.Controls.Add(BuildShortcutGroup("Editor Shortcuts", AppConfig.EditorShortcutKeys), 0, 2);
 
             // 4. Updates
-            var updateGroup = CreateGroup("Updates (GitHub Releases)");
-            var updGrid = new TableLayoutPanel
+            GroupBox updateGroup;
+            if (AppConfig.IsStoreBuild)
             {
-                Dock = DockStyle.Top,
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                ColumnCount = 3,
-                RowCount = 3,
-                Margin = new Padding(0)
-            };
-            updGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            updGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            updGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            updGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            updGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            updGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-
-            var repoLbl = CreateFieldLabel("GitHub repo (owner/repo):");
-            _repoBox = new TextBox
-            {
-                Text = _working.UpdateRepo,
-                Dock = DockStyle.Fill,
-                Anchor = AnchorStyles.Left | AnchorStyles.Right,
-                BorderStyle = BorderStyle.FixedSingle,
-                Margin = new Padding(0, 4, 8, 4)
-            };
-            var checkNowBtn = MakeCompactButton("Check Now");
-            _secondaryBtns.Add(checkNowBtn);
-            checkNowBtn.Click += async (s, e) =>
-            {
-                _updateStatusLabel.Text = "Checking GitHub...";
-                if (CheckUpdatesRequested != null)
+                updateGroup = CreateGroup("Updates (Microsoft Store)");
+                _updateStatusLabel = new Label
                 {
-                    string msg = await CheckUpdatesRequested(_repoBox.Text.Trim());
-                    _updateStatusLabel.Text = msg;
-                }
-            };
-            _autoUpdateCheck = new CheckBox
+                    Text = "Updates are managed automatically by Microsoft Store.\nCurrent version: v" + AppConfig.Version,
+                    AutoSize = true,
+                    Dock = DockStyle.Top,
+                    Margin = new Padding(0, 4, 0, 2)
+                };
+                updateGroup.Controls.Add(_updateStatusLabel);
+            }
+            else
             {
-                Text = "Check for updates automatically (startup + every 4 hours)",
-                Checked = _working.AutoCheckUpdates,
-                AutoSize = true,
-                Margin = new Padding(0, 8, 0, 2)
-            };
-            _updateStatusLabel = new Label
-            {
-                Text = "Current version: v" + AppConfig.Version + " (public releases need no sign-in)",
-                AutoSize = true,
-                Dock = DockStyle.Fill,
-                Margin = new Padding(0, 6, 0, 0)
-            };
+                updateGroup = CreateGroup("Updates (GitHub Releases)");
+                var updGrid = new TableLayoutPanel
+                {
+                    Dock = DockStyle.Top,
+                    AutoSize = true,
+                    AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                    ColumnCount = 3,
+                    RowCount = 3,
+                    Margin = new Padding(0)
+                };
+                updGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+                updGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+                updGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+                updGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                updGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                updGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-            updGrid.Controls.Add(repoLbl, 0, 0);
-            updGrid.Controls.Add(_repoBox, 1, 0);
-            updGrid.Controls.Add(checkNowBtn, 2, 0);
-            updGrid.Controls.Add(_autoUpdateCheck, 0, 1);
-            updGrid.SetColumnSpan(_autoUpdateCheck, 3);
-            updGrid.Controls.Add(_updateStatusLabel, 0, 2);
-            updGrid.SetColumnSpan(_updateStatusLabel, 3);
-            updateGroup.Controls.Add(updGrid);
+                var repoLbl = CreateFieldLabel("GitHub repo (owner/repo):");
+                _repoBox = new TextBox
+                {
+                    Text = _working.UpdateRepo,
+                    Dock = DockStyle.Fill,
+                    Anchor = AnchorStyles.Left | AnchorStyles.Right,
+                    BorderStyle = BorderStyle.FixedSingle,
+                    Margin = new Padding(0, 4, 8, 4)
+                };
+                var checkNowBtn = MakeCompactButton("Check Now");
+                _secondaryBtns.Add(checkNowBtn);
+                checkNowBtn.Click += async (s, e) =>
+                {
+                    _updateStatusLabel.Text = "Checking GitHub...";
+                    if (CheckUpdatesRequested != null)
+                    {
+                        string msg = await CheckUpdatesRequested(_repoBox.Text.Trim());
+                        _updateStatusLabel.Text = msg;
+                    }
+                };
+                _autoUpdateCheck = new CheckBox
+                {
+                    Text = "Check for updates automatically (startup + every 4 hours)",
+                    Checked = _working.AutoCheckUpdates,
+                    AutoSize = true,
+                    Margin = new Padding(0, 8, 0, 2)
+                };
+                _updateStatusLabel = new Label
+                {
+                    Text = "Current version: v" + AppConfig.Version + " (public releases need no sign-in)",
+                    AutoSize = true,
+                    Dock = DockStyle.Fill,
+                    Margin = new Padding(0, 6, 0, 0)
+                };
+
+                updGrid.Controls.Add(repoLbl, 0, 0);
+                updGrid.Controls.Add(_repoBox, 1, 0);
+                updGrid.Controls.Add(checkNowBtn, 2, 0);
+                updGrid.Controls.Add(_autoUpdateCheck, 0, 1);
+                updGrid.SetColumnSpan(_autoUpdateCheck, 3);
+                updGrid.Controls.Add(_updateStatusLabel, 0, 2);
+                updGrid.SetColumnSpan(_updateStatusLabel, 3);
+                updateGroup.Controls.Add(updGrid);
+            }
             _bodyPanel.Controls.Add(updateGroup, 0, 3);
 
             _errorLabel = new Label
@@ -306,7 +322,10 @@ namespace SnipDog
             _hintLabel.ForeColor = _theme.TextSecondary;
             _updateStatusLabel.ForeColor = _theme.TextSecondary;
             _errorLabel.ForeColor = _theme.ErrorFg;
-            _autoUpdateCheck.ForeColor = _theme.TextPrimary;
+            if (_autoUpdateCheck != null)
+            {
+                _autoUpdateCheck.ForeColor = _theme.TextPrimary;
+            }
 
             foreach (var g in _groups)
             {
@@ -322,8 +341,11 @@ namespace SnipDog
                 tb.BackColor = _theme.InputBg;
                 tb.ForeColor = _theme.InputFg;
             }
-            _repoBox.BackColor = _theme.InputBg;
-            _repoBox.ForeColor = _theme.InputFg;
+            if (_repoBox != null)
+            {
+                _repoBox.BackColor = _theme.InputBg;
+                _repoBox.ForeColor = _theme.InputFg;
+            }
             _themeCombo.BackColor = _theme.InputBg;
             _themeCombo.ForeColor = _theme.InputFg;
             _afterSnipCombo.BackColor = _theme.InputBg;
@@ -499,8 +521,8 @@ namespace SnipDog
                     tb.Text = kv.Value;
                 }
             }
-            _repoBox.Text = AppConfig.DefaultUpdateRepo;
-            _autoUpdateCheck.Checked = true;
+            if (_repoBox != null) _repoBox.Text = AppConfig.DefaultUpdateRepo;
+            if (_autoUpdateCheck != null) _autoUpdateCheck.Checked = true;
             _themeCombo.SelectedIndex = 0;
             _afterSnipCombo.SelectedIndex = 0;
             _errorLabel.Text = "";
@@ -532,8 +554,8 @@ namespace SnipDog
 
             var updated = new AppSettings
             {
-                UpdateRepo = string.IsNullOrWhiteSpace(_repoBox.Text) ? AppConfig.DefaultUpdateRepo : _repoBox.Text.Trim(),
-                AutoCheckUpdates = _autoUpdateCheck.Checked,
+                UpdateRepo = (_repoBox != null && !string.IsNullOrWhiteSpace(_repoBox.Text)) ? _repoBox.Text.Trim() : (_repoBox != null ? AppConfig.DefaultUpdateRepo : _working.UpdateRepo),
+                AutoCheckUpdates = _autoUpdateCheck != null ? _autoUpdateCheck.Checked : _working.AutoCheckUpdates,
                 Theme = IndexToTheme(_themeCombo.SelectedIndex),
                 AfterSnipAction = IndexToAction(_afterSnipCombo.SelectedIndex),
                 LastUpdateCheckUtc = _working.LastUpdateCheckUtc

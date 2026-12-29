@@ -76,7 +76,12 @@ namespace SnipDog
     {
         public const string AppName = "SnipDog";
         public const string Version = "1.0.9";
-        public const string DefaultUpdateRepo = "placson07/snipdog-releases";
+        public const string DefaultUpdateRepo = "placson07/snipdog";
+#if STORE_BUILD
+        public const bool IsStoreBuild = true;
+#else
+        public const bool IsStoreBuild = false;
+#endif
         public const string SupportUrl = "https://ko-fi.com/placson07";
         public const string DefaultColorHex = "#E53935";
         public const string DefaultSizeKey = "M";
@@ -379,7 +384,7 @@ namespace SnipDog
                     string repo = ((string)repoObj).Trim();
                     if (repo.Length > 0)
                     {
-                        settings.UpdateRepo = repo.Equals("placson07/snipdog", StringComparison.OrdinalIgnoreCase)
+                        settings.UpdateRepo = repo.Equals("placson07/snipdog-releases", StringComparison.OrdinalIgnoreCase)
                             ? AppConfig.DefaultUpdateRepo
                             : repo;
                     }
