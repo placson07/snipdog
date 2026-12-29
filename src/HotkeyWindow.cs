@@ -7,8 +7,13 @@ namespace SnipDog
 {
     public sealed class SingleInstanceGuard : IDisposable
     {
+#if STORE_BUILD
+        public const string DefaultMutexName = "Local\\SnipDog_Store_SingleInstance_v1";
+        public const string WakeMessageName = "SnipDogStoreWakeMessage";
+#else
         public const string DefaultMutexName = "Local\\SnipDog_SingleInstance_v1";
         public const string WakeMessageName = "SnipDogWakeMessage";
+#endif
 
         private readonly string _mutexName;
         private IntPtr _handle = IntPtr.Zero;

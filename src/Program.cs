@@ -212,6 +212,17 @@ namespace SnipDog
             _settings = _store.Save(updated);
             _editor.UpdateSettings(_settings);
             RegisterHotkeys();
+            if (!AppConfig.IsStoreBuild)
+            {
+                if (_settings.AutoCheckUpdates)
+                {
+                    if (!_periodicUpdateTimer.Enabled) _periodicUpdateTimer.Start();
+                }
+                else
+                {
+                    if (_periodicUpdateTimer.Enabled) _periodicUpdateTimer.Stop();
+                }
+            }
         }
 
         private void ShowEditor()
@@ -271,7 +282,7 @@ namespace SnipDog
 
         private async Task SilentPeriodicUpdateCheckAsync()
         {
-            if (AppConfig.IsStoreBuild) return;
+            if (AppConfig.IsStoreBuild || !_settings.AutoCheckUpdates) return;
             try
             {
                 var info = await GitHubUpdater.CheckForUpdateAsync(_settings.UpdateRepo, AppConfig.Version);
