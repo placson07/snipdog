@@ -75,9 +75,9 @@ namespace SnipDog
     public static class AppConfig
     {
         public const string AppName = "SnipDog";
-        public const string Version = "1.0.8";
+        public const string Version = "1.0.9";
         public const string DefaultUpdateRepo = "placson07/snipdog-releases";
-        public const string SupportUrl = "https://github.com/sponsors/placson07";
+        public const string SupportUrl = "https://ko-fi.com/placson07";
         public const string DefaultColorHex = "#E53935";
         public const string DefaultSizeKey = "M";
 

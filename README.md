@@ -6,7 +6,7 @@ A lightweight, single-file Windows screenshot, annotation, scrolling capture, an
 
 Grab the latest build from [Releases](https://github.com/placson07/snipdog-releases/releases/latest):
 
-- **`SnipDog-v1.0.8.zip`** (recommended for sharing — contains `SnipDog.exe` + `README.txt`)
+- **`SnipDog-v1.0.9.zip`** (recommended for sharing — contains `SnipDog.exe` + `README.txt`)
 - **`SnipDog.exe`** (direct single-file download)
 
 Works on stock **Windows 10 and Windows 11**. No Python, no runtime installers, and no external DLLs.
@@ -50,4 +50,4 @@ This compiles `dist\SnipDog.exe`, runs all 57 automated tests, and verifies the 
 
 Released under the [MIT License](LICENSE).
 
-If SnipDog saves you time every day, you can [support the project on GitHub Sponsors](https://github.com/sponsors/placson07). Completely optional — SnipDog stays 100% free.
+If SnipDog saves you time every day, you can [support the project on Ko-fi](https://ko-fi.com/placson07). Completely optional — SnipDog stays 100% free.
