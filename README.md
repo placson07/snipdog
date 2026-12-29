@@ -6,7 +6,7 @@ A lightweight, single-file Windows screenshot, annotation, scrolling capture, an
 
 Grab the latest build from [Releases](https://github.com/placson07/snipdog/releases/latest):
 
-- **`SnipDog-v1.0.9.zip`** (recommended for sharing — contains `SnipDog.exe` + `README.txt`)
+- **`SnipDog-v1.0.10.zip`** (recommended for sharing — contains `SnipDog.exe` + `README.txt`)
 - **`SnipDog.exe`** (direct single-file download)
 
 Works on stock **Windows 10 and Windows 11**. No Python, no runtime installers, and no external DLLs.
@@ -22,8 +22,9 @@ Works on stock **Windows 10 and Windows 11**. No Python, no runtime installers, 
 
 - **Instant paste anywhere:** Every snip auto-copies (Bitmap + lossless PNG) and stays minimized in your taskbar so you can press `Ctrl+V` straight into chat, docs, or AI apps. Click SnipDog on the taskbar anytime to annotate.
 - **Region & full-screen capture:** `Alt+Shift+S` (press `Enter` for full screen, `Esc` to cancel).
-- **Scrolling capture:** `Alt+Shift+D` auto-scrolls and stitches long pages while keeping sticky headers/footers once and ignoring moving scrollbars.
-- **Fast annotation editor:** Select (`V`), Arrow (`A`), Box (`R`), Oval (`O`), Step Badge (`N`), Blur (`B`), Text (`T`), Crop (`C`), `Shift` snapping, S/M/L sizes, 7 colors, and Undo/Redo.
+- **Manual scrolling capture (Panoramic mode):** `Alt+Shift+D` → drag the scrollable pane, click **Start**, scroll at your own pace, and click **Stop** (or press `Esc`). Keeps sticky headers/footers once and ignores moving scrollbars.
+- **Smooth editor zoom & scrollbars:** Mouse wheel scrolls up/down on tall captures, `Ctrl+Wheel` zooms toward your cursor, `Shift+Wheel` scrolls sideways, plus clickable `−` / `%` / `+` / `100%` / `Fit` controls and visible scrollbars.
+- **Fast annotation editor:** Select (`V`), Arrow (`A`), Box (`R`), Oval (`O`), Step Badge (`N`), Blur (`B`), Text (`T`), Crop (`C`), `Shift` snapping, S/M/L sizes, 7 colors, and Undo/Redo. All annotations stay strictly inside the screenshot bounds.
 - **Offline Windows OCR (`Ctrl+Shift+O`):** Copy text directly from screenshots using Windows's built-in text recognizer — **zero internet, zero cloud upload, $0**.
 - **System / Light / Dark themes:** Follows Windows by default and switches live in Settings without restarting.
 - **Customizable shortcuts:** Rebind global and editor shortcuts in **Settings**.
@@ -37,7 +38,7 @@ Requires Windows 10/11 with Visual Studio Build Tools (or .NET Framework 4.8 `cs
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-This compiles `dist\SnipDog.exe`, runs all 57 automated tests, and verifies the binary with `--self-test`.
+This compiles `dist\SnipDog.exe`, runs all 66 automated tests, and verifies the binary with `--self-test`.
 
 ## Privacy & Security
 

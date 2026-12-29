@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -20,19 +22,34 @@ namespace SnipDog
         private string _hintText = "Drag to select  ·  Enter for full screen  ·  Esc to cancel";
 
         private readonly Pen _borderPen = new Pen(ColorTranslator.FromHtml("#E53935"), 2f);
+        private readonly Pen _hoverPen = new Pen(ColorTranslator.FromHtml("#3B82F6"), 3f);
         private readonly Pen _guidePen = new Pen(Color.FromArgb(115, 255, 255, 255), 1f) { DashStyle = DashStyle.Dash };
         private readonly Font _pillFont = new Font("Segoe UI", 9f, FontStyle.Bold);
         private readonly Font _hintFont = new Font("Segoe UI", 10f, FontStyle.Bold);
         private readonly Brush _pillBg = new SolidBrush(Color.FromArgb(220, 17, 24, 39));
+        private readonly Brush _badgeBlueBg = new SolidBrush(ColorTranslator.FromHtml("#2563EB"));
         private readonly Brush _hintBg = new SolidBrush(Color.FromArgb(228, 24, 27, 32));
         private readonly Pen _hintBorder = new Pen(Color.FromArgb(45, 255, 255, 255), 1f);
         private readonly Brush _textBrush = new SolidBrush(ColorTranslator.FromHtml("#F3F4F6"));
 
         public event Action<Bitmap> Captured;
         public event Action<Rectangle, Bitmap> RegionSelected;
+        public event Action<Rectangle, Bitmap, Point> ScrollRegionSelected;
         public event Action Cancelled;
 
         private bool _emitRegionOnly;
+        private readonly List<Rectangle> _windowRects = new List<Rectangle>();
+        private Rectangle _hoveredWindowRect = Rectangle.Empty;
+
+        public static Rectangle HitTestWindowRect(IList<Rectangle> rects, Point pt)
+        {
+            if (rects == null) return Rectangle.Empty;
+            for (int i = 0; i < rects.Count; i++)
+            {
+                if (rects[i].Contains(pt)) return rects[i];
+            }
+            return Rectangle.Empty;
+        }
 
         public CaptureOverlay()
         {
@@ -116,6 +133,7 @@ namespace SnipDog
         {
             ReleaseBitmaps();
             _emitRegionOnly = emitRegionOnly;
+            Cursor = Cursors.Cross;
             _hintText = string.IsNullOrEmpty(hintText)
                 ? "Drag to select  ·  Enter for full screen  ·  Esc to cancel"
                 : hintText;
@@ -126,6 +144,8 @@ namespace SnipDog
             _origin = Point.Empty;
             _current = Point.Empty;
             _cursorPos = new Point(Cursor.Position.X - _virtualRect.Left, Cursor.Position.Y - _virtualRect.Top);
+            _windowRects.Clear();
+            _hoveredWindowRect = Rectangle.Empty;
 
             Bounds = _virtualRect;
             Show();
@@ -229,7 +249,10 @@ namespace SnipDog
                 Invalidate();
                 return;
             }
-            FinishSelection(sel);
+            var centerPt = new Point(
+                sel.Left + _virtualRect.Left + sel.Width / 2,
+                sel.Top + _virtualRect.Top + sel.Height / 2);
+            FinishSelection(sel, _emitRegionOnly ? (Point?)centerPt : null);
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
@@ -261,7 +284,7 @@ namespace SnipDog
             }
         }
 
-        private void FinishSelection(Rectangle localRect)
+        private void FinishSelection(Rectangle localRect, Point? scrollPoint = null)
         {
             var clipped = Rectangle.Intersect(localRect, new Rectangle(0, 0, _desktop.Width, _desktop.Height));
             if (clipped.Width < MinSelectionSize || clipped.Height < MinSelectionSize)
@@ -282,8 +305,19 @@ namespace SnipDog
 
             if (_emitRegionOnly)
             {
-                if (RegionSelected != null) RegionSelected(screenRect, crop);
-                else crop.Dispose();
+                var pt = scrollPoint ?? new Point(screenRect.Left + screenRect.Width / 2, screenRect.Top + screenRect.Height / 2);
+                if (ScrollRegionSelected != null)
+                {
+                    ScrollRegionSelected(screenRect, crop, pt);
+                }
+                else if (RegionSelected != null)
+                {
+                    RegionSelected(screenRect, crop);
+                }
+                else
+                {
+                    crop.Dispose();
+                }
             }
             else
             {
@@ -313,10 +347,12 @@ namespace SnipDog
             {
                 ReleaseBitmaps();
                 _borderPen.Dispose();
+                _hoverPen.Dispose();
                 _guidePen.Dispose();
                 _pillFont.Dispose();
                 _hintFont.Dispose();
                 _pillBg.Dispose();
+                _badgeBlueBg.Dispose();
                 _hintBg.Dispose();
                 _hintBorder.Dispose();
                 _textBrush.Dispose();

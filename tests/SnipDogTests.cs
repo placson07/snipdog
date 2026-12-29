@@ -5,6 +5,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Threading.Tasks;
+using System.Windows.Forms;
 
 namespace SnipDog.Tests
 {
@@ -86,6 +87,13 @@ namespace SnipDog.Tests
             Run("Canvas: MoveItemCommand translates and undoes cleanly", TestMoveUndo);
             Run("Canvas: ModifyArrowCommand rotates endpoints and undoes", TestModifyArrowUndo);
             Run("Canvas: ModifyRectCommand resizes and invalidates blur cache", TestModifyRectUndo);
+            Run("Canvas: ScrollBy auto-zooms tall image and clamps vertical scroll", TestCanvasScrollTallImage);
+            Run("Canvas: SetZoom(1.0f) and FitToWindow() update Zoom accurately", TestCanvasSetZoomAndFit);
+            Run("Canvas: ClampToImage keeps coordinates strictly inside image bounds", TestCanvasClampToImage);
+            Run("Canvas: Text tool stays open on click, accepts shortcut letters, commits on Enter", TestCanvasTextToolInteraction);
+            Run("Editor: Crop bar appears, Enter applies crop, Undo restores full image", TestEditorCropWorkflow);
+            Run("Editor: Hover descriptions survive editing via ToolTip and live status bar", TestEditorHoverTips);
+            Run("Editor: Minimized-mode ShowImage creates real TextBox and CropBar handles after restore", TestMinimizedModeHandles);
 
             // 5. ScrollStitcher tests
             Run("Scroll: Single frame passthrough", TestScrollSingleFrame);
@@ -94,6 +102,8 @@ namespace SnipDog.Tests
             Run("Scroll: Ignores moving right-edge scrollbar", TestScrollScrollbarImmunity);
             Run("Scroll: Drops duplicate trailing frames at bottom of page", TestScrollDropsDuplicateTail);
             Run("Scroll: Uniform blank band does not falsely match", TestScrollBlankBandSafety);
+            Run("Scroll: HitTestWindowRect selects topmost matching window", TestScrollHitTestWindowRect);
+            Run("Win32: FindVisibleWindowRects returns valid non-empty rects", TestFindVisibleWindowRects);
 
             // 6. Offline Windows OCR & PII Auto-Redact tests
             Run("PiiDetector: Detects Email, API Key, JWT, Phone, Card, IPv4", TestPiiDetectorPatterns);
@@ -951,6 +961,267 @@ namespace SnipDog.Tests
                 var pBadge = badged.GetPixel(50, 14);
                 Assert(pBadge.R > 200 && pBadge.G < 100 && pBadge.B < 100, "expected red dot at (50,14), got " + pBadge);
                 Assert(pBadge.ToArgb() != pPlain.ToArgb(), "badged icon should differ from plain icon");
+            }
+        }
+
+        private static void TestScrollHitTestWindowRect()
+        {
+            var rects = new List<Rectangle>
+            {
+                new Rectangle(100, 100, 300, 200),
+                new Rectangle(50, 50, 600, 400),
+            };
+            var hitTop = CaptureOverlay.HitTestWindowRect(rects, new Point(150, 150));
+            Assert(hitTop == rects[0], "expected topmost window rect");
+            var hitOuter = CaptureOverlay.HitTestWindowRect(rects, new Point(60, 60));
+            Assert(hitOuter == rects[1], "expected outer window rect");
+            var hitMiss = CaptureOverlay.HitTestWindowRect(rects, new Point(10, 10));
+            Assert(hitMiss.IsEmpty, "expected empty rect on miss");
+        }
+
+        private static void TestFindVisibleWindowRects()
+        {
+            var rects = Win32.FindVisibleWindowRects(System.Diagnostics.Process.GetCurrentProcess().Id);
+            Assert(rects != null, "rects list should not be null");
+            foreach (var r in rects)
+            {
+                Assert(r.Width >= 80 && r.Height >= 80, "expected non-tiny rect, got " + r);
+            }
+        }
+
+        private static void TestCanvasScrollTallImage()
+        {
+            using (var host = new Form { StartPosition = FormStartPosition.Manual, Location = new Point(-3000, -3000), ClientSize = new Size(600, 500), ShowInTaskbar = false })
+            using (var canvas = new SnipCanvas { Dock = DockStyle.Fill })
+            using (var tall = new Bitmap(800, 2400, PixelFormat.Format32bppArgb))
+            {
+                host.Controls.Add(canvas);
+                host.Show();
+                Application.DoEvents();
+
+                canvas.LoadImage(tall, false);
+                float fitZoom = canvas.Zoom;
+                Assert(fitZoom < 0.35f, "expected small fit zoom for tall image, got " + fitZoom);
+                Assert(!canvas.IsVScrollVisible, "expected vertical scrollbar hidden on Fit");
+
+                canvas.ScrollBy(0f, -120f);
+                Application.DoEvents();
+                Assert(canvas.Zoom > fitZoom, "expected ScrollBy on tall fit-to-window image to zoom in, got " + canvas.Zoom);
+                Assert(canvas.IsVScrollVisible, "expected vertical scrollbar visible when tall image is zoomed in");
+
+                canvas.ScrollBy(0f, -20000f);
+                canvas.ScrollBy(0f, 20000f);
+
+                canvas.FitToWindow();
+                Application.DoEvents();
+                Assert(!canvas.IsVScrollVisible, "expected vertical scrollbar hidden again after FitToWindow");
+                host.Close();
+            }
+        }
+
+        private static void TestCanvasSetZoomAndFit()
+        {
+            using (var canvas = new SnipCanvas { Size = new Size(600, 500) })
+            using (var bmp = new Bitmap(1200, 2000, PixelFormat.Format32bppArgb))
+            {
+                canvas.LoadImage(bmp, false);
+                float fitZoom = canvas.Zoom;
+                canvas.SetZoom(1.0f);
+                Assert(Math.Abs(canvas.Zoom - 1.0f) < 0.001f, "expected zoom=1.0, got " + canvas.Zoom);
+                canvas.FitToWindow();
+                Assert(Math.Abs(canvas.Zoom - fitZoom) < 0.001f, "expected zoom back to fitZoom " + fitZoom + ", got " + canvas.Zoom);
+            }
+        }
+
+        private static void TestCanvasClampToImage()
+        {
+            using (var canvas = new SnipCanvas { Size = new Size(600, 500) })
+            using (var bmp = new Bitmap(400, 300, PixelFormat.Format32bppArgb))
+            {
+                canvas.LoadImage(bmp, false);
+                var p1 = canvas.ClampToImage(new PointF(-50f, -20f));
+                var p2 = canvas.ClampToImage(new PointF(999f, 777f));
+                var p3 = canvas.ClampToImage(new PointF(120f, 150f));
+                Assert(p1.X == 0f && p1.Y == 0f, "expected clamped (0,0), got " + p1);
+                Assert(p2.X == 400f && p2.Y == 300f, "expected clamped (400,300), got " + p2);
+                Assert(p3.X == 120f && p3.Y == 150f, "expected unchanged (120,150), got " + p3);
+            }
+        }
+
+        private static void InvokeMouse(Control ctrl, string methodName, MouseButtons btn, int x, int y)
+        {
+            var mi = typeof(Control).GetMethod(methodName, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            mi.Invoke(ctrl, new object[] { new MouseEventArgs(btn, 1, x, y, 0) });
+        }
+
+        private static void TestCanvasTextToolInteraction()
+        {
+            using (var host = new Form { StartPosition = FormStartPosition.Manual, Location = new Point(-3000, -3000), ClientSize = new Size(700, 500), ShowInTaskbar = false })
+            using (var canvas = new SnipCanvas { Dock = DockStyle.Fill })
+            using (var bmp = new Bitmap(500, 350, PixelFormat.Format32bppArgb))
+            {
+                host.Controls.Add(canvas);
+                host.Show();
+                canvas.LoadImage(bmp, false);
+                canvas.SetTool(SnipTool.Text);
+                Application.DoEvents();
+
+                // Click inside the image (center)
+                InvokeMouse(canvas, "OnMouseDown", MouseButtons.Left, 350, 250);
+                InvokeMouse(canvas, "OnMouseUp", MouseButtons.Left, 350, 250);
+                Application.DoEvents();
+
+                Assert(canvas.IsEditingText, "expected inline TextBox to stay open after click+mouseup");
+                TextBox tb = null;
+                foreach (Control c in canvas.Controls) { tb = c as TextBox; if (tb != null) break; }
+                Assert(tb != null, "expected TextBox child inside SnipCanvas");
+
+                tb.Text = "Hello a r o n b t c v";
+                var keyDown = typeof(Control).GetMethod("OnKeyDown", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                keyDown.Invoke(tb, new object[] { new KeyEventArgs(Keys.Enter) });
+                Application.DoEvents();
+
+                Assert(!canvas.IsEditingText, "expected TextBox closed after Enter");
+                Assert(canvas.Items.Count == 1 && canvas.Items[0] is TextItem, "expected committed TextItem");
+                host.Close();
+            }
+        }
+
+        private static void TestEditorCropWorkflow()
+        {
+            using (var form = new EditorForm(new AppSettings { Theme = "dark" }) { StartPosition = FormStartPosition.Manual, Location = new Point(-3000, -3000), Size = new Size(900, 650), ShowInTaskbar = false })
+            using (var bmp = new Bitmap(600, 400, PixelFormat.Format32bppArgb))
+            {
+                form.Show();
+                form.ShowImage(bmp, false, "open");
+                form.SelectTool(SnipTool.Crop);
+                Application.DoEvents();
+
+                // Compute screen coordinates inside centered image
+                var cw = form.Canvas.Width;
+                var ch = form.Canvas.Height;
+                InvokeMouse(form.Canvas, "OnMouseDown", MouseButtons.Left, cw / 2 - 120, ch / 2 - 80);
+                InvokeMouse(form.Canvas, "OnMouseMove", MouseButtons.Left, cw / 2 + 120, ch / 2 + 80);
+                InvokeMouse(form.Canvas, "OnMouseUp", MouseButtons.Left, cw / 2 + 120, ch / 2 + 80);
+                Application.DoEvents();
+
+                Assert(form.Canvas.HasCropSelection, "expected CropSelection active after drag");
+                Assert(form.IsCropBarVisible, "expected high-contrast CropBar visible");
+
+                // Apply crop via Enter key
+                var keyDown = typeof(Control).GetMethod("OnKeyDown", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                keyDown.Invoke(form, new object[] { new KeyEventArgs(Keys.Enter) });
+                Application.DoEvents();
+
+                Assert(!form.IsCropBarVisible, "expected CropBar hidden after Enter apply");
+                Assert(form.Canvas.ImageSize.Width < 600 && form.Canvas.ImageSize.Height < 400, "expected image shrunk after crop, got " + form.Canvas.ImageSize);
+
+                // Undo restores original 600x400
+                form.Canvas.UndoStack.Undo();
+                Application.DoEvents();
+                Assert(form.Canvas.ImageSize.Width == 600 && form.Canvas.ImageSize.Height == 400, "expected Undo to restore 600x400, got " + form.Canvas.ImageSize);
+                form.SetForceClose();
+                form.Close();
+            }
+        }
+
+        private static void TestEditorHoverTips()
+        {
+            using (var form = new EditorForm(new AppSettings { Theme = "dark" }) { StartPosition = FormStartPosition.Manual, Location = new Point(-3000, -3000), Size = new Size(900, 650), ShowInTaskbar = false })
+            using (var bmp = new Bitmap(400, 300, PixelFormat.Format32bppArgb))
+            {
+                form.Show();
+                form.ShowImage(bmp, false, "open");
+                form.SelectTool(SnipTool.Arrow);
+                Application.DoEvents();
+
+                // Verify toolbar buttons retain tooltip text even after editing starts
+                var onEnter = typeof(Control).GetMethod("OnMouseEnter", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                int verified = 0;
+                foreach (Control c in GetAllDescendants(form))
+                {
+                    var btn = c as Button;
+                    if (btn != null && (btn.Text == "Arrow" || btn.Text == "Crop" || btn.Text == "Text"))
+                    {
+                        string tip = form.GetToolTipText(btn);
+                        Assert(!string.IsNullOrEmpty(tip), "missing ToolTip for button " + btn.Text);
+                        onEnter.Invoke(btn, new object[] { EventArgs.Empty });
+                        Assert(form.StatusMessage == tip, "expected live status bar tip for " + btn.Text + ", got " + form.StatusMessage);
+                        verified++;
+                    }
+                }
+                Assert(verified == 3, "expected to verify Arrow, Crop, and Text buttons, got " + verified);
+                form.SetForceClose();
+                form.Close();
+            }
+        }
+
+        private static void TestMinimizedModeHandles()
+        {
+            using (var form = new EditorForm(new AppSettings { Theme = "dark" }) { StartPosition = FormStartPosition.Manual, Location = new Point(-3000, -3000), Size = new Size(900, 650) })
+            using (var bmp = new Bitmap(600, 400, PixelFormat.Format32bppArgb))
+            {
+                // Mimic real-life cold snip in default minimized mode (NO prior form.Show()!)
+                form.ShowImage(bmp, false, "minimized");
+                Application.DoEvents();
+                Assert(form.Visible, "expected form.Visible == true after minimized ShowImage");
+
+                // Restore like clicking the taskbar icon
+                form.WindowState = FormWindowState.Normal;
+                form.BringToFront();
+                form.Activate();
+                Application.DoEvents();
+
+                // 1. Test Text tool creates a real, visible Win32 TextBox handle
+                form.SelectTool(SnipTool.Text);
+                int cx = form.Canvas.Width / 2;
+                int cy = form.Canvas.Height / 2;
+                InvokeMouse(form.Canvas, "OnMouseDown", MouseButtons.Left, cx, cy);
+                InvokeMouse(form.Canvas, "OnMouseUp", MouseButtons.Left, cx, cy);
+                Application.DoEvents();
+
+                TextBox tb = null;
+                foreach (Control c in form.Canvas.Controls) { tb = c as TextBox; if (tb != null) break; }
+                Assert(tb != null && tb.IsHandleCreated && tb.Visible, "expected TextBox with live Win32 handle after minimized restore");
+                tb.Text = "Minimized Mode OK";
+                var keyDown = typeof(Control).GetMethod("OnKeyDown", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                keyDown.Invoke(tb, new object[] { new KeyEventArgs(Keys.Enter) });
+                Application.DoEvents();
+                Assert(form.Canvas.Items.Count == 1 && form.Canvas.Items[0] is TextItem, "expected committed TextItem in minimized-restored editor");
+
+                // 2. Test Crop tool creates real, visible Apply Crop button handle
+                form.SelectTool(SnipTool.Crop);
+                InvokeMouse(form.Canvas, "OnMouseDown", MouseButtons.Left, cx - 100, cy - 80);
+                InvokeMouse(form.Canvas, "OnMouseMove", MouseButtons.Left, cx + 100, cy + 80);
+                InvokeMouse(form.Canvas, "OnMouseUp", MouseButtons.Left, cx + 100, cy + 80);
+                Application.DoEvents();
+
+                Assert(form.IsCropBarVisible, "expected CropBar visible");
+                Button applyBtn = null;
+                foreach (Control c in GetAllDescendants(form))
+                {
+                    var b = c as Button;
+                    if (b != null && b.Text.StartsWith("Apply Crop")) { applyBtn = b; break; }
+                }
+                Assert(applyBtn != null && applyBtn.IsHandleCreated && applyBtn.Visible, "expected Apply Crop button with live Win32 handle");
+
+                var pck = typeof(Form).GetMethod("ProcessCmdKey", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                var msg = new Message();
+                bool handled = (bool)pck.Invoke(form, new object[] { msg, Keys.Enter });
+                Application.DoEvents();
+                Assert(handled && form.Canvas.ImageSize.Width < 600, "expected Enter to apply crop in minimized-restored editor");
+
+                form.SetForceClose();
+                form.Close();
+            }
+        }
+
+        private static IEnumerable<Control> GetAllDescendants(Control root)
+        {
+            foreach (Control c in root.Controls)
+            {
+                yield return c;
+                foreach (var child in GetAllDescendants(c)) yield return child;
             }
         }
     }

@@ -34,6 +34,40 @@ namespace SnipDog
         private bool _autoFit = true;
         private bool _readOnly;
         private PointF _panOffset = PointF.Empty;
+        private const int ScrollBarSize = 14;
+        private bool _showVScroll;
+        private bool _showHScroll;
+        private Rectangle _vTrackRect = Rectangle.Empty;
+        private Rectangle _vThumbRect = Rectangle.Empty;
+        private Rectangle _hTrackRect = Rectangle.Empty;
+        private Rectangle _hThumbRect = Rectangle.Empty;
+        private bool _draggingVScroll;
+        private bool _draggingHScroll;
+        private int _scrollDragStartMouse;
+        private float _scrollDragStartPan;
+        private bool _hoverVScroll;
+        private bool _hoverHScroll;
+
+        public bool IsVScrollVisible { get { return _showVScroll; } }
+        public bool IsHScrollVisible { get { return _showHScroll; } }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.Style |= 0x02000000; // WS_CLIPCHILDREN so OnPaint never paints over the inline TextBox
+                return cp;
+            }
+        }
+
+        public PointF ClampToImage(PointF pt)
+        {
+            if (_baseImage == null) return pt;
+            float x = Math.Max(0f, Math.Min(_baseImage.Width, pt.X));
+            float y = Math.Max(0f, Math.Min(_baseImage.Height, pt.Y));
+            return new PointF(x, y);
+        }
 
         // Drag / interaction state
         private bool _drawing;
@@ -56,6 +90,11 @@ namespace SnipDog
         // Inline text editor
         private TextBox _textEdit;
         private PointF _textEditPos;
+        private bool _textEditReady;
+        private bool _textEditCommitting;
+
+        public bool IsEditingText { get { return _textEdit != null; } }
+        public bool HasCropSelection { get { return _cropRect.Width >= 4 && _cropRect.Height >= 4; } }
 
         public event Action<int, int> ImageChanged;
         public event Action<bool> CropSelectionChanged;
@@ -69,6 +108,154 @@ namespace SnipDog
             DoubleBuffered = true;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.Selectable, true);
             UndoStack.Changed += () => Invalidate();
+        }
+
+        private int ViewportWidth { get { return Math.Max(1, Width - (_showVScroll ? ScrollBarSize : 0)); } }
+        private int ViewportHeight { get { return Math.Max(1, Height - (_showHScroll ? ScrollBarSize : 0)); } }
+
+        private float GetMaxPanX()
+        {
+            if (_baseImage == null) return 0f;
+            float w = _baseImage.Width * _zoom;
+            float viewW = Math.Max(1f, ViewportWidth - 24f);
+            return w > viewW ? (w - viewW) * 0.5f : 0f;
+        }
+
+        private float GetMaxPanY()
+        {
+            if (_baseImage == null) return 0f;
+            float h = _baseImage.Height * _zoom;
+            float viewH = Math.Max(1f, ViewportHeight - 24f);
+            return h > viewH ? (h - viewH) * 0.5f : 0f;
+        }
+
+        private void ClampPanOffset()
+        {
+            float maxX = GetMaxPanX();
+            float maxY = GetMaxPanY();
+            if (_panOffset.X < -maxX) _panOffset.X = -maxX;
+            if (_panOffset.X > maxX) _panOffset.X = maxX;
+            if (_panOffset.Y < -maxY) _panOffset.Y = -maxY;
+            if (_panOffset.Y > maxY) _panOffset.Y = maxY;
+        }
+
+        private void SyncScrollBars()
+        {
+            if (_baseImage == null || Width <= 0 || Height <= 0)
+            {
+                _showVScroll = false;
+                _showHScroll = false;
+                _vTrackRect = Rectangle.Empty;
+                _vThumbRect = Rectangle.Empty;
+                _hTrackRect = Rectangle.Empty;
+                _hThumbRect = Rectangle.Empty;
+                return;
+            }
+
+            float w = _baseImage.Width * _zoom;
+            float h = _baseImage.Height * _zoom;
+            bool needV = h > Height - 24f;
+            bool needH = w > Width - 24f;
+            if (needV && !needH && w > Width - ScrollBarSize - 24f) needH = true;
+            if (needH && !needV && h > Height - ScrollBarSize - 24f) needV = true;
+
+            _showVScroll = needV;
+            _showHScroll = needH;
+
+            ClampPanOffset();
+
+            if (needV)
+            {
+                _vTrackRect = new Rectangle(Width - ScrollBarSize, 0, ScrollBarSize, ViewportHeight);
+                float ratio = Math.Min(1f, ViewportHeight / (h + 24f));
+                int thumbH = Math.Max(36, (int)Math.Round(_vTrackRect.Height * ratio));
+                if (thumbH > _vTrackRect.Height) thumbH = _vTrackRect.Height;
+                float maxPanY = GetMaxPanY();
+                float t = maxPanY > 0.01f ? (maxPanY - _panOffset.Y) / (maxPanY * 2f) : 0f;
+                t = Math.Max(0f, Math.Min(1f, t));
+                int thumbY = (int)Math.Round(t * Math.Max(0, _vTrackRect.Height - thumbH));
+                _vThumbRect = new Rectangle(_vTrackRect.X + 2, thumbY + 2, ScrollBarSize - 4, Math.Max(24, thumbH - 4));
+            }
+            else
+            {
+                _vTrackRect = Rectangle.Empty;
+                _vThumbRect = Rectangle.Empty;
+            }
+
+            if (needH)
+            {
+                _hTrackRect = new Rectangle(0, Height - ScrollBarSize, ViewportWidth, ScrollBarSize);
+                float ratio = Math.Min(1f, ViewportWidth / (w + 24f));
+                int thumbW = Math.Max(36, (int)Math.Round(_hTrackRect.Width * ratio));
+                if (thumbW > _hTrackRect.Width) thumbW = _hTrackRect.Width;
+                float maxPanX = GetMaxPanX();
+                float t = maxPanX > 0.01f ? (maxPanX - _panOffset.X) / (maxPanX * 2f) : 0f;
+                t = Math.Max(0f, Math.Min(1f, t));
+                int thumbX = (int)Math.Round(t * Math.Max(0, _hTrackRect.Width - thumbW));
+                _hThumbRect = new Rectangle(thumbX + 2, _hTrackRect.Y + 2, Math.Max(24, thumbW - 4), ScrollBarSize - 4);
+            }
+            else
+            {
+                _hTrackRect = Rectangle.Empty;
+                _hThumbRect = Rectangle.Empty;
+            }
+        }
+
+        private static GraphicsPath CreateRoundRect(Rectangle r, int radius)
+        {
+            var path = new GraphicsPath();
+            int d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));
+            if (d <= 0)
+            {
+                path.AddRectangle(r);
+                return path;
+            }
+            path.AddArc(r.X, r.Y, d, d, 180, 90);
+            path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        private void DrawScrollBars(Graphics g)
+        {
+            if (!_showVScroll && !_showHScroll) return;
+            bool isLight = ThemeManager.IsLightColor(BackColor);
+            Color trackColor = ColorTranslator.FromHtml(isLight ? "#E2E8F0" : "#1E293B");
+            Color borderColor = ColorTranslator.FromHtml(isLight ? "#CBD5E1" : "#334155");
+            Color thumbIdle = ColorTranslator.FromHtml(isLight ? "#94A3B8" : "#64748B");
+            Color thumbActive = ColorTranslator.FromHtml("#3B82F6");
+
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var trackBrush = new SolidBrush(trackColor))
+            using (var borderPen = new Pen(borderColor, 1f))
+            {
+                if (_showVScroll)
+                {
+                    g.FillRectangle(trackBrush, _vTrackRect);
+                    g.DrawLine(borderPen, _vTrackRect.X, _vTrackRect.Y, _vTrackRect.X, _vTrackRect.Bottom);
+                    using (var thumbBrush = new SolidBrush((_hoverVScroll || _draggingVScroll) ? thumbActive : thumbIdle))
+                    using (var thumbPath = CreateRoundRect(_vThumbRect, 5))
+                    {
+                        g.FillPath(thumbBrush, thumbPath);
+                    }
+                }
+                if (_showHScroll)
+                {
+                    g.FillRectangle(trackBrush, _hTrackRect);
+                    g.DrawLine(borderPen, _hTrackRect.X, _hTrackRect.Y, _hTrackRect.Right, _hTrackRect.Y);
+                    using (var thumbBrush = new SolidBrush((_hoverHScroll || _draggingHScroll) ? thumbActive : thumbIdle))
+                    using (var thumbPath = CreateRoundRect(_hThumbRect, 5))
+                    {
+                        g.FillPath(thumbBrush, thumbPath);
+                    }
+                }
+                if (_showVScroll && _showHScroll)
+                {
+                    g.FillRectangle(trackBrush, new Rectangle(Width - ScrollBarSize, Height - ScrollBarSize, ScrollBarSize, ScrollBarSize));
+                }
+            }
         }
 
         public void ApplyTheme(ThemePalette theme)
@@ -214,6 +401,7 @@ namespace SnipDog
             if (_baseImage == null || Width <= 20 || Height <= 20)
             {
                 _zoom = 1f;
+                SyncScrollBars();
                 if (ZoomChanged != null) ZoomChanged(_zoom);
                 return;
             }
@@ -221,15 +409,72 @@ namespace SnipDog
             float zx = (Width - pad) / _baseImage.Width;
             float zy = (Height - pad) / _baseImage.Height;
             _zoom = Math.Max(0.1f, Math.Min(1.0f, Math.Min(zx, zy)));
+            _panOffset = PointF.Empty;
+            SyncScrollBars();
             if (ZoomChanged != null) ZoomChanged(_zoom);
+        }
+
+        public void SetZoom(float newZoom, Point? anchorScreenPt = null)
+        {
+            if (_baseImage == null) return;
+            float oldZoom = _zoom;
+            float clamped = Math.Max(0.1f, Math.Min(8f, newZoom));
+            PointF anchorImg = PointF.Empty;
+            bool hasAnchor = anchorScreenPt.HasValue;
+            if (hasAnchor)
+            {
+                anchorImg = ScreenToImage(anchorScreenPt.Value);
+            }
+
+            _autoFit = false;
+            _zoom = clamped;
+
+            if (hasAnchor && Math.Abs(clamped - oldZoom) > 0.0001f)
+            {
+                float w = _baseImage.Width * _zoom;
+                float h = _baseImage.Height * _zoom;
+                _panOffset.X = anchorScreenPt.Value.X - anchorImg.X * _zoom - (ViewportWidth - w) * 0.5f;
+                _panOffset.Y = anchorScreenPt.Value.Y - anchorImg.Y * _zoom - (ViewportHeight - h) * 0.5f;
+            }
+
+            ClampPanOffset();
+            SyncScrollBars();
+            if (ZoomChanged != null) ZoomChanged(_zoom);
+            Invalidate();
+        }
+
+        public void ZoomToWidthOr100()
+        {
+            if (_baseImage == null) return;
+            float targetZoom = Math.Min(1.0f, Math.Max(0.25f, (Math.Max(120, Width - 56f)) / _baseImage.Width));
+            _autoFit = false;
+            _zoom = targetZoom;
+            _panOffset.X = 0f;
+            SyncScrollBars();
+            _panOffset.Y = GetMaxPanY();
+            SyncScrollBars();
+            if (ZoomChanged != null) ZoomChanged(_zoom);
+            Invalidate();
+        }
+
+        public void ScrollBy(float dx, float dy)
+        {
+            if (_baseImage == null) return;
+            if (_autoFit && Math.Abs(dy) > 0f && _baseImage.Height * _zoom <= Height - 24f && _baseImage.Height > Height - 24f)
+            {
+                ZoomToWidthOr100();
+                return;
+            }
+            _panOffset.X += dx;
+            _panOffset.Y += dy;
+            ClampPanOffset();
+            SyncScrollBars();
+            Invalidate();
         }
 
         public void ZoomBy(float factor)
         {
-            _autoFit = false;
-            _zoom = Math.Max(0.1f, Math.Min(8f, _zoom * factor));
-            if (ZoomChanged != null) ZoomChanged(_zoom);
-            Invalidate();
+            SetZoom(_zoom * factor, new Point(ViewportWidth / 2, ViewportHeight / 2));
         }
 
         public List<AnnotationItem> GetSelectedItems()
@@ -350,6 +595,7 @@ namespace SnipDog
         {
             base.OnResize(e);
             if (_autoFit) RecalcFitZoom();
+            else SyncScrollBars();
             Invalidate();
         }
 
@@ -358,8 +604,8 @@ namespace SnipDog
             if (_baseImage == null) return RectangleF.Empty;
             float w = _baseImage.Width * _zoom;
             float h = _baseImage.Height * _zoom;
-            float x = (Width - w) * 0.5f + _panOffset.X;
-            float y = (Height - h) * 0.5f + _panOffset.Y;
+            float x = (ViewportWidth - w) * 0.5f + _panOffset.X;
+            float y = (ViewportHeight - h) * 0.5f + _panOffset.Y;
             return new RectangleF(x, y, w, h);
         }
 
@@ -374,6 +620,9 @@ namespace SnipDog
             var g = e.Graphics;
             g.Clear(BackColor);
             if (_baseImage == null) return;
+
+            var vpState = g.Save();
+            g.SetClip(new Rectangle(0, 0, ViewportWidth, ViewportHeight));
 
             var dst = GetImageDrawRect();
             // Frame shadow behind screenshot
@@ -390,6 +639,7 @@ namespace SnipDog
             var state = g.Save();
             g.TranslateTransform(dst.X, dst.Y);
             g.ScaleTransform(_zoom, _zoom);
+            g.SetClip(new RectangleF(0f, 0f, _baseImage.Width, _baseImage.Height));
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
             foreach (var it in Items)
@@ -420,12 +670,56 @@ namespace SnipDog
             }
 
             g.Restore(state);
+            g.Restore(vpState);
+            DrawScrollBars(g);
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
             Focus();
             if (_baseImage == null) return;
+
+            if (e.Button == MouseButtons.Left)
+            {
+                if (_showVScroll && _vTrackRect.Contains(e.Location))
+                {
+                    _autoFit = false;
+                    if (!_vThumbRect.Contains(e.Location))
+                    {
+                        float maxPanY = GetMaxPanY();
+                        int travel = Math.Max(1, _vTrackRect.Height - _vThumbRect.Height);
+                        float t = Math.Max(0f, Math.Min(1f, (e.Y - _vThumbRect.Height * 0.5f) / travel));
+                        _panOffset.Y = maxPanY - t * (maxPanY * 2f);
+                        ClampPanOffset();
+                        SyncScrollBars();
+                    }
+                    _draggingVScroll = true;
+                    _scrollDragStartMouse = e.Y;
+                    _scrollDragStartPan = _panOffset.Y;
+                    Capture = true;
+                    Invalidate();
+                    return;
+                }
+                if (_showHScroll && _hTrackRect.Contains(e.Location))
+                {
+                    _autoFit = false;
+                    if (!_hThumbRect.Contains(e.Location))
+                    {
+                        float maxPanX = GetMaxPanX();
+                        int travel = Math.Max(1, _hTrackRect.Width - _hThumbRect.Width);
+                        float t = Math.Max(0f, Math.Min(1f, (e.X - _hThumbRect.Width * 0.5f) / travel));
+                        _panOffset.X = maxPanX - t * (maxPanX * 2f);
+                        ClampPanOffset();
+                        SyncScrollBars();
+                    }
+                    _draggingHScroll = true;
+                    _scrollDragStartMouse = e.X;
+                    _scrollDragStartPan = _panOffset.X;
+                    Capture = true;
+                    Invalidate();
+                    return;
+                }
+            }
 
             if (e.Button == MouseButtons.Middle || (_readOnly && e.Button == MouseButtons.Left))
             {
@@ -438,7 +732,12 @@ namespace SnipDog
 
             if (e.Button != MouseButtons.Left) return;
 
-            CommitTextEdit();
+            if (_textEdit != null)
+            {
+                CommitTextEdit();
+                if (_tool != SnipTool.Text || !GetImageDrawRect().Contains(e.Location))
+                    return;
+            }
             PointF imgPt = ScreenToImage(e.Location);
             float tol = GeometryHelper.HandleHitRadius / Math.Max(0.25f, _zoom);
 
@@ -496,6 +795,10 @@ namespace SnipDog
                 return;
             }
 
+            // Block annotation creation strictly outside the screenshot boundary
+            if (!GetImageDrawRect().Contains(e.Location)) return;
+            imgPt = ClampToImage(imgPt);
+
             if (_tool == SnipTool.Step)
             {
                 var badge = new StepBadgeItem(_stepCounter, imgPt, _colorHex, AppConfig.StepRadii[_sizeKey]);
@@ -513,6 +816,11 @@ namespace SnipDog
             }
 
             // Start drag for Arrow / Box / Oval / Blur / Crop
+            if (_tool == SnipTool.Crop)
+            {
+                _cropRect = Rectangle.Empty;
+                if (CropSelectionChanged != null) CropSelectionChanged(false);
+            }
             _drawing = true;
             _dragStartImg = imgPt;
             _dragCurrentImg = imgPt;
@@ -523,11 +831,51 @@ namespace SnipDog
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
+            if (_draggingVScroll)
+            {
+                float maxPanY = GetMaxPanY();
+                int travel = Math.Max(1, _vTrackRect.Height - _vThumbRect.Height);
+                float dt = (float)(e.Y - _scrollDragStartMouse) / travel;
+                _panOffset.Y = _scrollDragStartPan - dt * (maxPanY * 2f);
+                ClampPanOffset();
+                SyncScrollBars();
+                Invalidate();
+                return;
+            }
+            if (_draggingHScroll)
+            {
+                float maxPanX = GetMaxPanX();
+                int travel = Math.Max(1, _hTrackRect.Width - _hThumbRect.Width);
+                float dt = (float)(e.X - _scrollDragStartMouse) / travel;
+                _panOffset.X = _scrollDragStartPan - dt * (maxPanX * 2f);
+                ClampPanOffset();
+                SyncScrollBars();
+                Invalidate();
+                return;
+            }
+
+            bool hovV = _showVScroll && _vTrackRect.Contains(e.Location);
+            bool hovH = _showHScroll && _hTrackRect.Contains(e.Location);
+            if (hovV != _hoverVScroll || hovH != _hoverHScroll)
+            {
+                _hoverVScroll = hovV;
+                _hoverHScroll = hovH;
+                Invalidate();
+            }
+            if (!_panning && !_drawing && !_moving && _activeHandle == null)
+            {
+                Cursor = (hovV || hovH)
+                    ? Cursors.Default
+                    : (_readOnly ? Cursors.Hand : (_tool == SnipTool.Select ? Cursors.Default : Cursors.Cross));
+            }
+
             if (_panning)
             {
                 _panOffset = new PointF(
                     _panStartOffset.X + (e.X - _panStartScreen.X),
                     _panStartOffset.Y + (e.Y - _panStartScreen.Y));
+                ClampPanOffset();
+                SyncScrollBars();
                 Invalidate();
                 return;
             }
@@ -538,13 +886,14 @@ namespace SnipDog
 
             if (_activeHandle != null && _activeItem != null)
             {
+                imgPt = ClampToImage(imgPt);
                 if (_activeItem is ArrowItem)
                 {
                     var a = (ArrowItem)_activeItem;
                     if (_activeHandle == "start")
-                        a.Start = shift ? GeometryHelper.SnapArrowEnd(a.End, imgPt) : imgPt;
+                        a.Start = ClampToImage(shift ? GeometryHelper.SnapArrowEnd(a.End, imgPt) : imgPt);
                     else
-                        a.End = shift ? GeometryHelper.SnapArrowEnd(a.Start, imgPt) : imgPt;
+                        a.End = ClampToImage(shift ? GeometryHelper.SnapArrowEnd(a.Start, imgPt) : imgPt);
                 }
                 else if (_activeItem is ResizableRectItem)
                 {
@@ -571,14 +920,35 @@ namespace SnipDog
 
             if (_drawing)
             {
+                imgPt = ClampToImage(imgPt);
                 _dragCurrentImg = imgPt;
                 UpdatePreviewItem(imgPt, shift);
                 Invalidate();
             }
         }
 
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (_hoverVScroll || _hoverHScroll)
+            {
+                _hoverVScroll = false;
+                _hoverHScroll = false;
+                Invalidate();
+            }
+        }
+
         protected override void OnMouseUp(MouseEventArgs e)
         {
+            if (_draggingVScroll || _draggingHScroll)
+            {
+                _draggingVScroll = false;
+                _draggingHScroll = false;
+                Capture = false;
+                Invalidate();
+                return;
+            }
+
             if (_panning && (e.Button == MouseButtons.Middle || (_readOnly && e.Button == MouseButtons.Left)))
             {
                 _panning = false;
@@ -672,11 +1042,15 @@ namespace SnipDog
         {
             if ((ModifierKeys & Keys.Control) != 0)
             {
-                ZoomBy(e.Delta > 0 ? 1.15f : 1f / 1.15f);
+                SetZoom(_zoom * (e.Delta > 0 ? 1.15f : 1f / 1.15f), e.Location);
+            }
+            else if ((ModifierKeys & Keys.Shift) != 0)
+            {
+                ScrollBy((e.Delta / 120f) * 90f, 0f);
             }
             else
             {
-                base.OnMouseWheel(e);
+                ScrollBy(0f, (e.Delta / 120f) * 90f);
             }
         }
 
@@ -713,20 +1087,37 @@ namespace SnipDog
         private void BeginTextEdit(Point screenPt, PointF imgPt)
         {
             _textEditPos = imgPt;
+            _textEditReady = false;
             int fontSize = AppConfig.TextSizes[_sizeKey];
             Color fg = ColorTranslator.FromHtml(_colorHex);
             // High-contrast backdrop matched to chosen annotation color (fixes Slate 1.18:1 bug!)
             Color bg = ThemeManager.IsLightColor(fg)
                 ? ColorTranslator.FromHtml("#111827")
                 : ColorTranslator.FromHtml("#FFFFFF");
+
+            int boxW = 190;
+            int boxH = Math.Max(28, (int)Math.Ceiling(fontSize * _zoom) + 12);
+            int tx = Math.Max(4, Math.Min(Math.Max(4, ViewportWidth - boxW - 4), screenPt.X));
+            int ty = Math.Max(4, Math.Min(Math.Max(4, ViewportHeight - boxH - 4), screenPt.Y));
+
             _textEdit = new TextBox
             {
-                Location = screenPt,
-                Width = 180,
-                Font = new Font("Segoe UI", Math.Max(10f, fontSize * _zoom), FontStyle.Bold, GraphicsUnit.Pixel),
+                Location = new Point(tx, ty),
+                Width = boxW,
+                MinimumSize = new Size(180, 28),
+                Multiline = false,
+                Font = new Font("Segoe UI", Math.Max(11f, fontSize * _zoom), FontStyle.Bold, GraphicsUnit.Pixel),
                 BackColor = bg,
                 ForeColor = fg,
-                BorderStyle = BorderStyle.FixedSingle
+                BorderStyle = BorderStyle.FixedSingle,
+                Visible = true
+            };
+            _textEdit.PreviewKeyDown += (s, e) =>
+            {
+                if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Escape)
+                {
+                    e.IsInputKey = true;
+                }
             };
             _textEdit.KeyDown += (s, e) =>
             {
@@ -741,34 +1132,79 @@ namespace SnipDog
                     CancelTextEdit();
                 }
             };
-            _textEdit.LostFocus += (s, e) => CommitTextEdit();
+            _textEdit.LostFocus += (s, e) =>
+            {
+                if (_textEditReady && !_textEditCommitting)
+                {
+                    CommitTextEdit();
+                }
+            };
             Controls.Add(_textEdit);
-            _textEdit.Focus();
+            _textEdit.BringToFront();
+            _textEdit.Invalidate();
+            Invalidate();
+
+            // Focus asynchronously so WM_LBUTTONDOWN/OnMouseUp on SnipCanvas never prematurely kills the TextBox
+            if (IsHandleCreated)
+            {
+                BeginInvoke((Action)(() =>
+                {
+                    if (_textEdit != null)
+                    {
+                        _textEdit.Focus();
+                        _textEdit.SelectionStart = _textEdit.Text.Length;
+                        _textEditReady = true;
+                    }
+                }));
+            }
+            else
+            {
+                _textEdit.Focus();
+                _textEditReady = true;
+            }
         }
 
         private void CommitTextEdit()
         {
-            if (_textEdit == null) return;
-            var tb = _textEdit;
-            _textEdit = null;
-            string txt = tb.Text.Trim();
-            Controls.Remove(tb);
-            tb.Dispose();
-            if (txt.Length > 0)
+            if (_textEdit == null || _textEditCommitting) return;
+            _textEditCommitting = true;
+            try
             {
-                var item = new TextItem(_textEditPos, txt, _colorHex, AppConfig.TextSizes[_sizeKey]);
-                UndoStack.Push(new AddItemCommand(Items, item, "Add text"));
-                Invalidate();
+                var tb = _textEdit;
+                _textEdit = null;
+                _textEditReady = false;
+                string txt = tb.Text.Trim();
+                Controls.Remove(tb);
+                tb.Dispose();
+                if (txt.Length > 0)
+                {
+                    var item = new TextItem(_textEditPos, txt, _colorHex, AppConfig.TextSizes[_sizeKey]);
+                    UndoStack.Push(new AddItemCommand(Items, item, "Add text"));
+                    Invalidate();
+                }
+            }
+            finally
+            {
+                _textEditCommitting = false;
             }
         }
 
         private void CancelTextEdit()
         {
-            if (_textEdit == null) return;
-            var tb = _textEdit;
-            _textEdit = null;
-            Controls.Remove(tb);
-            tb.Dispose();
+            if (_textEdit == null || _textEditCommitting) return;
+            _textEditCommitting = true;
+            try
+            {
+                var tb = _textEdit;
+                _textEdit = null;
+                _textEditReady = false;
+                Controls.Remove(tb);
+                tb.Dispose();
+            }
+            finally
+            {
+                _textEditCommitting = false;
+            }
         }
 
         private static PointF GetOppositeCorner(RectangleF r, string handle)

@@ -73,11 +73,22 @@ namespace SnipDog
         private readonly Button _welcomeSnipBtn;
         private readonly StatusStrip _statusStrip;
         private readonly ToolStripStatusLabel _lblDims;
+        private readonly ToolStripStatusLabel _lblZoomOut;
         private readonly ToolStripStatusLabel _lblZoom;
+        private readonly ToolStripStatusLabel _lblZoomIn;
+        private readonly ToolStripStatusLabel _lblZoom100;
+        private readonly ToolStripStatusLabel _lblZoomFit;
         private readonly ToolStripStatusLabel _lblMsg;
         private readonly Label _toastLabel;
         private readonly Timer _toastTimer;
         private readonly ToolTip _toolTip;
+        private readonly Dictionary<Control, string> _hoverTips = new Dictionary<Control, string>();
+        private readonly HashSet<Control> _hoverWired = new HashSet<Control>();
+        private string _defaultStatusHint = "";
+
+        public string StatusMessage { get { return _lblMsg != null ? _lblMsg.Text : ""; } }
+        public bool IsCropBarVisible { get { return _cropBar != null && _cropBar.Visible; } }
+        public string GetToolTipText(Control ctrl) { return (_toolTip != null && ctrl != null) ? _toolTip.GetToolTip(ctrl) : ""; }
 
         private readonly Button _newSnipBtn;
         private readonly Button _scrollBtn;
@@ -98,6 +109,9 @@ namespace SnipDog
         private ThemePalette _theme;
         private UpdateInfo _pendingUpdate;
         private bool _forceClose;
+        private bool _showWithoutActivation;
+
+        protected override bool ShowWithoutActivation { get { return _showWithoutActivation; } }
 
         public event Action NewSnipRequested;
         public event Action ScrollSnipRequested;
@@ -235,7 +249,7 @@ namespace SnipDog
                 sw.FlatAppearance.BorderSize = 1;
                 sw.Click += (s, e) => SelectColor(pe.Hex);
                 _colorButtons[pe.Hex] = sw;
-                _toolTip.SetToolTip(sw, "Color: " + pe.Name + " (" + pe.Hex + ") — applies to new or selected items.");
+                BindHoverTip(sw, "Color: " + pe.Name + " (" + pe.Hex + ") — applies to new or selected items.");
                 gStyle.Controls.Add(sw);
             }
 
@@ -271,36 +285,67 @@ namespace SnipDog
             _updateBanner.Controls.Add(_bannerLater);
             _updateBanner.Controls.Add(_updateBannerLabel);
 
-            // Crop confirmation bar
+            // Crop confirmation bar (left-aligned FlowLayoutPanel so buttons stay visible on ultrawide monitors)
             _cropBar = new Panel
             {
                 Dock = DockStyle.Top,
-                Height = 40,
+                Height = 44,
                 Visible = false,
-                Padding = new Padding(12, 4, 12, 4)
+                Padding = new Padding(10, 5, 10, 5)
             };
+            var cropFlow = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false,
+                Margin = new Padding(0),
+                Padding = new Padding(0)
+            };
+            _cropApply = MakeBtn("Apply Crop (Enter)", true, (s, e) => ApplyCropWithFeedback());
+            _cropApply.Margin = new Padding(0, 0, 6, 0);
+            _cropCancel = MakeBtn("Cancel Crop (Esc)", false, (s, e) => Canvas.ClearCropSelection());
+            _cropCancel.Margin = new Padding(0, 0, 12, 0);
+            _standardBtns.Add(_cropCancel);
             _cropLbl = new Label
             {
                 Text = "Crop area selected:",
                 AutoSize = true,
-                Dock = DockStyle.Left,
-                TextAlign = ContentAlignment.MiddleLeft
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                Margin = new Padding(0, 7, 0, 0)
             };
-            _cropCancel = MakeBtn("Cancel Crop", false, (s, e) => Canvas.ClearCropSelection());
-            _cropCancel.Dock = DockStyle.Right;
-            _standardBtns.Add(_cropCancel);
-            _cropApply = MakeBtn("Apply Crop", true, (s, e) => Canvas.ApplyCrop());
-            _cropApply.Dock = DockStyle.Right;
-            _cropBar.Controls.Add(_cropApply);
-            _cropBar.Controls.Add(_cropCancel);
-            _cropBar.Controls.Add(_cropLbl);
+            cropFlow.Controls.Add(_cropApply);
+            cropFlow.Controls.Add(_cropCancel);
+            cropFlow.Controls.Add(_cropLbl);
+            _cropBar.Controls.Add(cropFlow);
 
             // Status bar
             _statusStrip = new StatusStrip { SizingGrip = true };
             _lblDims = new ToolStripStatusLabel("No image");
-            _lblZoom = new ToolStripStatusLabel("100%");
+            _lblZoomOut = new ToolStripStatusLabel(" − ") { ToolTipText = "Zoom out (Ctrl+Wheel down)" };
+            _lblZoomOut.Click += (s, e) => Canvas.ZoomBy(1f / 1.2f);
+            _lblZoom = new ToolStripStatusLabel("100%") { ToolTipText = "Click to toggle 100% / Fit" };
+            _lblZoom.Click += (s, e) =>
+            {
+                if (!Canvas.HasImage) return;
+                if (Math.Abs(Canvas.Zoom - 1.0f) < 0.02f) Canvas.FitToWindow();
+                else Canvas.SetZoom(1.0f);
+            };
+            _lblZoomIn = new ToolStripStatusLabel(" + ") { ToolTipText = "Zoom in (Ctrl+Wheel up)" };
+            _lblZoomIn.Click += (s, e) => Canvas.ZoomBy(1.2f);
+            _lblZoom100 = new ToolStripStatusLabel("100%") { ToolTipText = "Actual size (100%) — scroll with mouse wheel" };
+            _lblZoom100.Click += (s, e) => Canvas.SetZoom(1.0f);
+            _lblZoomFit = new ToolStripStatusLabel("Fit") { ToolTipText = "Fit entire image to window" };
+            _lblZoomFit.Click += (s, e) => Canvas.FitToWindow();
             _lblMsg = new ToolStripStatusLabel("") { Spring = true, TextAlign = ContentAlignment.MiddleRight };
-            _statusStrip.Items.AddRange(new ToolStripItem[] { _lblDims, new ToolStripSeparator(), _lblZoom, _lblMsg });
+            _statusStrip.Items.AddRange(new ToolStripItem[]
+            {
+                _lblDims,
+                new ToolStripSeparator(),
+                _lblZoomOut, _lblZoom, _lblZoomIn,
+                new ToolStripSeparator(),
+                _lblZoom100, _lblZoomFit,
+                _lblMsg
+            });
 
             // Canvas
             Canvas = new SnipCanvas { Dock = DockStyle.Fill };
@@ -313,7 +358,15 @@ namespace SnipDog
                 UpdateActionStates();
             };
             Canvas.ZoomChanged += z => { _lblZoom.Text = Math.Round(z * 100) + "%"; };
-            Canvas.CropSelectionChanged += vis => { _cropBar.Visible = vis; };
+            Canvas.CropSelectionChanged += vis =>
+            {
+                _cropBar.Visible = vis;
+                if (vis)
+                {
+                    _cropLbl.Text = string.Format("Crop area: {0} × {1} px — press Enter or click Apply Crop", Canvas.CropRect.Width, Canvas.CropRect.Height);
+                }
+                PerformLayout();
+            };
             Canvas.UndoStack.Changed += () =>
             {
                 UpdateActionStates();
@@ -362,6 +415,57 @@ namespace SnipDog
 
             DragEnter += OnDragEnter;
             DragDrop += OnDragDrop;
+            Activated += (s, e) => RearmToolTips();
+            Resize += (s, e) =>
+            {
+                if (WindowState != FormWindowState.Minimized) RearmToolTips();
+            };
+        }
+
+        private void BindHoverTip(Control ctrl, string text)
+        {
+            if (ctrl == null) return;
+            _hoverTips[ctrl] = text ?? "";
+            if (_toolTip != null) _toolTip.SetToolTip(ctrl, text ?? "");
+            if (_hoverWired.Add(ctrl))
+            {
+                ctrl.MouseEnter += (s, e) =>
+                {
+                    string tip;
+                    if (_hoverTips.TryGetValue(ctrl, out tip) && !string.IsNullOrEmpty(tip) && _lblMsg != null)
+                    {
+                        _lblMsg.Text = tip;
+                    }
+                };
+                ctrl.MouseLeave += (s, e) =>
+                {
+                    if (_lblMsg != null) _lblMsg.Text = _defaultStatusHint;
+                };
+            }
+        }
+
+        private void RearmToolTips()
+        {
+            if (_toolTip == null) return;
+            _toolTip.Active = false;
+            _toolTip.RemoveAll();
+            _toolTip.Active = true;
+            foreach (var kv in _hoverTips)
+            {
+                if (kv.Key != null && !kv.Key.IsDisposed)
+                {
+                    _toolTip.SetToolTip(kv.Key, kv.Value);
+                }
+            }
+        }
+
+        private void ApplyCropWithFeedback()
+        {
+            if (!Canvas.HasCropSelection) return;
+            if (Canvas.ApplyCrop())
+            {
+                ShowToast(string.Format("Cropped to {0} × {1} px — copied to clipboard!", Canvas.ImageSize.Width, Canvas.ImageSize.Height), 3000);
+            }
         }
 
         private string ShortcutText(string key)
@@ -383,20 +487,20 @@ namespace SnipDog
             string copy = ShortcutText("copy");
             string save = ShortcutText("copy_save");
 
-            _toolTip.SetToolTip(_newSnipBtn, TipWithKey("New Snip", cap, "Drag to capture any screen region, or Enter for full screen."));
-            _toolTip.SetToolTip(_scrollBtn, TipWithKey("Scroll Capture", scr, "Auto-scroll and stitch a long page into one tall image."));
-            _toolTip.SetToolTip(_openBtn, TipWithKey("Open Image", open, "Load an existing PNG, JPG, BMP, or GIF file."));
-            _toolTip.SetToolTip(_undoBtn, TipWithKey("Undo", undo, "Revert the last change."));
-            _toolTip.SetToolTip(_redoBtn, TipWithKey("Redo", redo, "Re-apply an undone change."));
-            _toolTip.SetToolTip(_grabTextBtn, TipWithKey("Grab Text", ocr, "Copy text from the image using offline Windows OCR."));
-            _toolTip.SetToolTip(_copyBtn, TipWithKey("Copy", copy, "Copy the annotated image to your clipboard."));
-            _toolTip.SetToolTip(_copySaveBtn, TipWithKey("Copy & Save", save, "Copy to clipboard and save PNG to Pictures\\SnipDog."));
-            _toolTip.SetToolTip(_settingsBtn, "Settings: Theme (System/Light/Dark), post-snip behavior, shortcuts, and updates.");
-            _toolTip.SetToolTip(_updateBtn, "Update Available: Click to download, verify, swap, and restart.");
-            _toolTip.SetToolTip(_bannerLater, "Hide this banner for now (the Update button stays in the toolbar).");
-            _toolTip.SetToolTip(_bannerUpdateNow, "Download the latest release, replace in place, and restart.");
-            _toolTip.SetToolTip(_cropCancel, "Cancel crop selection and keep the full image.");
-            _toolTip.SetToolTip(_cropApply, "Crop the screenshot to the selected rectangle.");
+            BindHoverTip(_newSnipBtn, TipWithKey("New Snip", cap, "Drag to capture any screen region, or Enter for full screen."));
+            BindHoverTip(_scrollBtn, TipWithKey("Scroll Capture", scr, "Drag a scrollable area, click Start, scroll manually, then click Stop (or Esc)."));
+            BindHoverTip(_openBtn, TipWithKey("Open Image", open, "Load an existing PNG, JPG, BMP, or GIF file."));
+            BindHoverTip(_undoBtn, TipWithKey("Undo", undo, "Revert the last change."));
+            BindHoverTip(_redoBtn, TipWithKey("Redo", redo, "Re-apply an undone change."));
+            BindHoverTip(_grabTextBtn, TipWithKey("Grab Text", ocr, "Copy text from the image using offline Windows OCR."));
+            BindHoverTip(_copyBtn, TipWithKey("Copy", copy, "Copy the annotated image to your clipboard."));
+            BindHoverTip(_copySaveBtn, TipWithKey("Copy & Save", save, "Copy to clipboard and save PNG to Pictures\\SnipDog."));
+            BindHoverTip(_settingsBtn, "Settings: Theme (System/Light/Dark), post-snip behavior, shortcuts, and updates.");
+            BindHoverTip(_updateBtn, "Update Available: Click to download, verify, swap, and restart.");
+            BindHoverTip(_bannerLater, "Hide this banner for now (the Update button stays in the toolbar).");
+            BindHoverTip(_bannerUpdateNow, "Download the latest release, replace in place, and restart.");
+            BindHoverTip(_cropCancel, "Cancel crop selection (Esc) and keep the full image.");
+            BindHoverTip(_cropApply, "Crop the screenshot (Enter) to the selected rectangle.");
 
             SetToolTipForTool(SnipTool.Select, "Select", "tool_select", "Move, resize corners, rotate arrows, or press Delete.");
             SetToolTipForTool(SnipTool.Arrow, "Arrow", "tool_arrow", "Draw an arrow. Hold Shift to snap to 45° angles.");
@@ -404,19 +508,20 @@ namespace SnipDog
             SetToolTipForTool(SnipTool.Oval, "Oval", "tool_oval", "Draw an ellipse. Hold Shift for a circle.");
             SetToolTipForTool(SnipTool.Step, "Step", "tool_step", "Stamp numbered steps (1, 2, 3...).");
             SetToolTipForTool(SnipTool.Blur, "Blur", "tool_blur", "Drag over sensitive details to hide them.");
-            SetToolTipForTool(SnipTool.Text, "Text", "tool_text", "Click anywhere to add a text label.");
-            SetToolTipForTool(SnipTool.Crop, "Crop", "tool_crop", "Drag the area to keep, then click Apply Crop.");
+            SetToolTipForTool(SnipTool.Text, "Text", "tool_text", "Click inside the image to type a text label (Enter to save).");
+            SetToolTipForTool(SnipTool.Crop, "Crop", "tool_crop", "Drag the area to keep, then press Enter or click Apply Crop.");
 
             foreach (var kv in _sizeButtons)
             {
                 string desc = AppConfig.StrokeLabels.ContainsKey(kv.Key) ? AppConfig.StrokeLabels[kv.Key] : kv.Key;
-                _toolTip.SetToolTip(kv.Value, "Size " + kv.Key + " — " + desc + ": Also updates the selected annotation.");
+                BindHoverTip(kv.Value, "Size " + kv.Key + " — " + desc + ": Also updates the selected annotation.");
             }
 
-            _lblMsg.Text = string.Format("{0} to snip  ·  {1} for scroll  ·  v{2}",
+            _defaultStatusHint = string.Format("{0} to snip  ·  {1} for scroll  ·  v{2}",
                 string.IsNullOrEmpty(cap) ? "Tray" : cap,
                 string.IsNullOrEmpty(scr) ? "Scroll" : scr,
                 AppConfig.Version);
+            _lblMsg.Text = _defaultStatusHint;
 
             if (_welcomeSnipBtn != null)
             {
@@ -436,7 +541,7 @@ namespace SnipDog
             Button btn;
             if (_toolButtons.TryGetValue(tool, out btn))
             {
-                _toolTip.SetToolTip(btn, TipWithKey(name, ShortcutText(shortcutKey), desc));
+                BindHoverTip(btn, TipWithKey(name, ShortcutText(shortcutKey), desc));
             }
         }
 
@@ -471,7 +576,11 @@ namespace SnipDog
             _statusStrip.BackColor = _theme.StatusBg;
             _statusStrip.ForeColor = _theme.StatusFg;
             _lblDims.ForeColor = _theme.TextPrimary;
+            _lblZoomOut.ForeColor = _theme.TextPrimary;
             _lblZoom.ForeColor = _theme.SelectedFg;
+            _lblZoomIn.ForeColor = _theme.TextPrimary;
+            _lblZoom100.ForeColor = _theme.TextPrimary;
+            _lblZoomFit.ForeColor = _theme.TextPrimary;
             _lblMsg.ForeColor = _theme.StatusFg;
 
             _welcomePane.BackColor = _theme.CanvasBg;
@@ -490,11 +599,11 @@ namespace SnipDog
             _bannerLater.ForeColor = _theme.BannerFg;
             _bannerLater.FlatAppearance.BorderColor = _theme.BannerFg;
 
-            _cropBar.BackColor = _theme.TopBarBg;
-            _cropLbl.ForeColor = _theme.TextPrimary;
-            _cropApply.BackColor = _theme.PrimaryBg;
-            _cropApply.ForeColor = _theme.PrimaryFg;
-            _cropApply.FlatAppearance.BorderColor = _theme.PrimaryBg;
+            _cropBar.BackColor = _theme.BannerBg;
+            _cropLbl.ForeColor = _theme.BannerFg;
+            _cropApply.BackColor = _theme.BannerBtnBg;
+            _cropApply.ForeColor = _theme.BannerBtnFg;
+            _cropApply.FlatAppearance.BorderColor = _theme.BannerBtnBg;
 
             _newSnipBtn.BackColor = _theme.PrimaryBg;
             _newSnipBtn.ForeColor = _theme.PrimaryFg;
@@ -578,8 +687,23 @@ namespace SnipDog
             if (mode == "minimized")
             {
                 ShowInTaskbar = true;
-                if (!IsHandleCreated) CreateControl();
-                Win32.ShowWindow(Handle, Win32.SW_SHOWMINNOACTIVE);
+                if (!Visible)
+                {
+                    _showWithoutActivation = true;
+                    try
+                    {
+                        WindowState = FormWindowState.Minimized;
+                        Show();
+                    }
+                    finally
+                    {
+                        _showWithoutActivation = false;
+                    }
+                }
+                else if (WindowState != FormWindowState.Minimized)
+                {
+                    Win32.ShowWindow(Handle, Win32.SW_SHOWMINNOACTIVE);
+                }
                 return;
             }
             ShowInTaskbar = true;
@@ -587,6 +711,7 @@ namespace SnipDog
             if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
             BringToFront();
             Activate();
+            RearmToolTips();
             Canvas.Focus();
             ShowToast("Snipped & copied — ready to Ctrl+V anywhere!", 3000);
         }
@@ -746,6 +871,7 @@ namespace SnipDog
         {
             Canvas.SetTool(tool);
             RefreshToolStyles();
+            if (Canvas.Visible) Canvas.Focus();
         }
 
         private void RefreshToolStyles()
@@ -966,9 +1092,37 @@ namespace SnipDog
             return e.KeyCode == parsed;
         }
 
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (Canvas.IsEditingText)
+            {
+                return base.ProcessCmdKey(ref msg, keyData);
+            }
+            if (Canvas.HasCropSelection)
+            {
+                if (keyData == Keys.Enter || keyData == Keys.Return)
+                {
+                    ApplyCropWithFeedback();
+                    return true;
+                }
+                if (keyData == Keys.Escape)
+                {
+                    Canvas.ClearCropSelection();
+                    return true;
+                }
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
         protected override void OnKeyDown(KeyEventArgs e)
         {
-            if (ActiveControl is TextBox) return;
+            if (ActiveControl is TextBox || Canvas.IsEditingText) return;
+
+            if (Canvas.HasCropSelection)
+            {
+                if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Return) { ApplyCropWithFeedback(); e.Handled = true; return; }
+                if (e.KeyCode == Keys.Escape) { Canvas.ClearCropSelection(); e.Handled = true; return; }
+            }
 
             if (MatchesShortcut(e, ShortcutText("grab_text"))) { var _ = GrabTextAsync(); e.Handled = true; return; }
             if (MatchesShortcut(e, ShortcutText("scroll_snip"))) { if (ScrollSnipRequested != null) ScrollSnipRequested(); e.Handled = true; return; }

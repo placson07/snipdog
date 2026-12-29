@@ -1,6 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Drawing;
 using System.Runtime.InteropServices;
+using System.Windows.Forms;
 
 namespace SnipDog
 {
@@ -16,18 +19,39 @@ namespace SnipDog
         public const uint MOD_WIN = 0x0008;
         public const uint MOD_NOREPEAT = 0x4000;
 
+        public const int VK_RETURN = 0x0D;
         public const int VK_ESCAPE = 0x1B;
         public const int VK_SPACE = 0x20;
         public const int VK_SNAPSHOT = 0x2C;
 
         public const uint INPUT_MOUSE = 0;
+        public const uint MOUSEEVENTF_MOVE = 0x0001;
         public const uint MOUSEEVENTF_WHEEL = 0x0800;
+        public const uint GA_ROOT = 2;
 
+        public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
+        public const int DWMWA_CLOAKED = 14;
         public const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
         public const int DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1 = 19;
+        public const int SW_SHOWNOACTIVATE = 4;
         public const int SW_SHOWMINNOACTIVE = 7;
+        public const int WS_EX_TOPMOST = 0x00000008;
+        public const int WS_EX_TRANSPARENT = 0x00000020;
+        public const int WS_EX_TOOLWINDOW = 0x00000080;
+        public const int WS_EX_NOACTIVATE = 0x08000000;
+        public const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
+        public const int GW_HWNDNEXT = 2;
 
         public static readonly IntPtr DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = new IntPtr(-4);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RECT
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         public struct POINT
@@ -93,11 +117,52 @@ namespace SnipDog
         [DllImport("user32.dll")]
         public static extern bool GetCursorPos(out POINT lpPoint);
 
+        [DllImport("user32.dll")]
+        public static extern IntPtr WindowFromPoint(POINT pt);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
+
+        [DllImport("user32.dll")]
+        public static extern bool SetForegroundWindow(IntPtr hWnd);
+
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool DestroyIcon(IntPtr hIcon);
 
         [DllImport("user32.dll")]
         public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect);
+
+        [DllImport("user32.dll")]
+        public static extern bool ClientToScreen(IntPtr hWnd, ref POINT lpPoint);
+
+        [DllImport("user32.dll")]
+        public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("user32.dll")]
+        public static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint dwAffinity);
+
+        [DllImport("dwmapi.dll", PreserveSig = true)]
+        public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
+
+        [DllImport("dwmapi.dll", PreserveSig = true)]
+        public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
 
         [DllImport("dwmapi.dll", PreserveSig = true)]
         public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
@@ -166,9 +231,114 @@ namespace SnipDog
             catch { }
         }
 
+        public static void NudgeMouse(int dx, int dy)
+        {
+            try
+            {
+                var input = new INPUT
+                {
+                    type = INPUT_MOUSE,
+                    U = new InputUnion
+                    {
+                        mi = new MOUSEINPUT
+                        {
+                            dx = dx,
+                            dy = dy,
+                            mouseData = 0,
+                            dwFlags = MOUSEEVENTF_MOVE,
+                            time = 0,
+                            dwExtraInfo = IntPtr.Zero
+                        }
+                    }
+                };
+                SendInput(1, new[] { input }, Marshal.SizeOf(typeof(INPUT)));
+            }
+            catch { }
+        }
+
+        public static void FocusWindowAtPoint(Point screenPt)
+        {
+            try
+            {
+                var pt = new POINT { X = screenPt.X, Y = screenPt.Y };
+                IntPtr hwnd = WindowFromPoint(pt);
+                if (hwnd == IntPtr.Zero) return;
+                IntPtr root = GetAncestor(hwnd, GA_ROOT);
+                if (root != IntPtr.Zero) hwnd = root;
+                SetForegroundWindow(hwnd);
+            }
+            catch { }
+        }
+
         public static bool IsKeyDown(int vk)
         {
             return (GetAsyncKeyState(vk) & 0x8000) != 0;
+        }
+
+        public static bool WasKeyPressedOrDown(int vk)
+        {
+            return (GetAsyncKeyState(vk) & 0x8001) != 0;
+        }
+
+        public static void ClearKeyState(int vk)
+        {
+            GetAsyncKeyState(vk);
+        }
+
+        public static List<Rectangle> FindVisibleWindowRects(int excludePid)
+        {
+            var results = new List<Rectangle>();
+            var virtualScreen = SystemInformation.VirtualScreen;
+
+            EnumWindows((hWnd, lParam) =>
+            {
+                try
+                {
+                    if (!IsWindowVisible(hWnd) || IsIconic(hWnd)) return true;
+
+                    uint pid;
+                    GetWindowThreadProcessId(hWnd, out pid);
+                    if (pid == (uint)excludePid) return true;
+
+                    int cloaked = 0;
+                    if (DwmGetWindowAttribute(hWnd, DWMWA_CLOAKED, out cloaked, sizeof(int)) == 0 && cloaked != 0)
+                        return true;
+
+                    Rectangle rect = Rectangle.Empty;
+                    RECT cr;
+                    if (GetClientRect(hWnd, out cr) && cr.Right > cr.Left && cr.Bottom > cr.Top)
+                    {
+                        var origin = new POINT { X = cr.Left, Y = cr.Top };
+                        if (ClientToScreen(hWnd, ref origin))
+                        {
+                            rect = new Rectangle(origin.X, origin.Y, cr.Right - cr.Left, cr.Bottom - cr.Top);
+                        }
+                    }
+
+                    if (rect.Width < 80 || rect.Height < 80)
+                    {
+                        RECT dr;
+                        if (DwmGetWindowAttribute(hWnd, DWMWA_EXTENDED_FRAME_BOUNDS, out dr, Marshal.SizeOf(typeof(RECT))) == 0)
+                        {
+                            rect = Rectangle.FromLTRB(dr.Left, dr.Top, dr.Right, dr.Bottom);
+                        }
+                        else if (GetWindowRect(hWnd, out dr))
+                        {
+                            rect = Rectangle.FromLTRB(dr.Left, dr.Top, dr.Right, dr.Bottom);
+                        }
+                    }
+
+                    rect = Rectangle.Intersect(rect, virtualScreen);
+                    if (rect.Width >= 80 && rect.Height >= 80)
+                    {
+                        results.Add(rect);
+                    }
+                }
+                catch { }
+                return true;
+            }, IntPtr.Zero);
+
+            return results;
         }
 
         public static void TrimMemory()

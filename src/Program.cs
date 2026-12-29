@@ -140,7 +140,7 @@ namespace SnipDog
             }
 
             _overlay.Captured += bmp => OnSnipCompleted(bmp);
-            _overlay.RegionSelected += (rect, bmp) => _scrollCtrl.Start(rect, bmp);
+            _overlay.ScrollRegionSelected += (rect, bmp, pt) => _scrollCtrl.Start(rect, bmp);
             _overlay.Cancelled += () => { };
 
             _scrollCtrl.Completed += bmp => OnSnipCompleted(bmp);
@@ -258,7 +258,7 @@ namespace SnipDog
         {
             if (_overlay.Visible || _scrollCtrl.IsActive) return;
             if (_editor.Visible) _editor.Hide();
-            _overlay.StartCapture("Drag the scrollable area  ·  Esc to stop scrolling", true);
+            _overlay.StartCapture("Drag the scrollable area to capture  ·  Esc to cancel", true);
         }
 
         private void ApplyUpdateIndicator(UpdateInfo info)

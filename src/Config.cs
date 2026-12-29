@@ -75,7 +75,7 @@ namespace SnipDog
     public static class AppConfig
     {
         public const string AppName = "SnipDog";
-        public const string Version = "1.0.9";
+        public const string Version = "1.0.10";
         public const string DefaultUpdateRepo = "placson07/snipdog";
 #if STORE_BUILD
         public const bool IsStoreBuild = true;

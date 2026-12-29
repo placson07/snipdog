@@ -9,21 +9,35 @@ namespace SnipDog
 {
     public static class ScrollStitcher
     {
-        public const int MaxScrollFrames = 25;
+        public const int MaxScrollFrames = 120;
         public const int MaxStitchedHeight = 14000;
-        public const int WheelDeltaStep = -360;
-        public const int CaptureIntervalMs = 280;
+        public const int WheelDeltaStep = -240;
+        public const int CaptureIntervalMs = 140;
         public const int StaleLimit = 2;
 
-        public static unsafe byte[][] ExtractRowSignatures(Bitmap image)
+        public static int ComputeWheelDelta(int viewportHeight)
+        {
+            return viewportHeight < 500 ? -120 : -240;
+        }
+
+        public static byte[][] ExtractRowSignatures(Bitmap image)
+        {
+            if (image == null || image.Width <= 0 || image.Height <= 0)
+                return new byte[0][];
+            int x0 = (int)(image.Width * 0.15);
+            int x1 = Math.Max(x0 + 1, (int)(image.Width * 0.85));
+            return ExtractRowSignatures(image, x0, x1);
+        }
+
+        public static unsafe byte[][] ExtractRowSignatures(Bitmap image, int x0, int x1)
         {
             if (image == null || image.Width <= 0 || image.Height <= 0)
                 return new byte[0][];
 
             int w = image.Width;
             int h = image.Height;
-            int x0 = (int)(w * 0.15);
-            int x1 = Math.Max(x0 + 1, (int)(w * 0.85));
+            x0 = Math.Max(0, Math.Min(w - 1, x0));
+            x1 = Math.Max(x0 + 1, Math.Min(w, x1));
             int bandW = x1 - x0;
             int step = Math.Max(1, bandW / 180);
             int sampleLen = (bandW + step - 1) / step;
@@ -99,14 +113,108 @@ namespace SnipDog
             return (double)total / (row.Length - 1);
         }
 
+        public static int RowMaxDiff(byte[] a, byte[] b)
+        {
+            if (a == null || b == null || a.Length == 0 || a.Length != b.Length)
+                return 255;
+            int best = 0;
+            for (int i = 0; i < a.Length; i++)
+            {
+                int diff = a[i] - b[i];
+                if (diff < 0) diff = -diff;
+                if (diff > best) best = diff;
+            }
+            return best;
+        }
+
+        public static unsafe bool DetectActiveColumns(Bitmap a, Bitmap b, out int activeX0, out int activeX1)
+        {
+            activeX0 = 0;
+            activeX1 = 0;
+            if (a == null || b == null || a.Width != b.Width || a.Height != b.Height || a.Width < 100 || a.Height < 40)
+                return false;
+
+            int w = a.Width;
+            int h = a.Height;
+            int xLimit = Math.Max(1, w - 24); // ignore rightmost scrollbar strip
+            int xStep = Math.Max(2, xLimit / 160);
+            int yStep = Math.Max(2, h / 80);
+
+            var rect = new Rectangle(0, 0, w, h);
+            Bitmap convA = null, convB = null;
+            Bitmap srcA = a, srcB = b;
+            BitmapData dataA = null, dataB = null;
+            int minX = int.MaxValue, maxX = -1;
+
+            try
+            {
+                if (a.PixelFormat != PixelFormat.Format32bppArgb && a.PixelFormat != PixelFormat.Format32bppPArgb && a.PixelFormat != PixelFormat.Format32bppRgb)
+                {
+                    convA = a.Clone(rect, PixelFormat.Format32bppArgb);
+                    srcA = convA;
+                }
+                if (b.PixelFormat != PixelFormat.Format32bppArgb && b.PixelFormat != PixelFormat.Format32bppPArgb && b.PixelFormat != PixelFormat.Format32bppRgb)
+                {
+                    convB = b.Clone(rect, PixelFormat.Format32bppArgb);
+                    srcB = convB;
+                }
+
+                dataA = srcA.LockBits(rect, ImageLockMode.ReadOnly, srcA.PixelFormat);
+                dataB = srcB.LockBits(rect, ImageLockMode.ReadOnly, srcB.PixelFormat);
+                byte* ptrA = (byte*)dataA.Scan0;
+                byte* ptrB = (byte*)dataB.Scan0;
+                int strideA = dataA.Stride;
+                int strideB = dataB.Stride;
+
+                for (int x = 0; x < xLimit; x += xStep)
+                {
+                    int changedRows = 0;
+                    for (int y = 0; y < h; y += yStep)
+                    {
+                        byte* pA = ptrA + y * strideA + x * 4;
+                        byte* pB = ptrB + y * strideB + x * 4;
+                        int lumA = (pA[2] * 77 + pA[1] * 150 + pA[0] * 29) >> 8;
+                        int lumB = (pB[2] * 77 + pB[1] * 150 + pB[0] * 29) >> 8;
+                        int diff = lumA - lumB;
+                        if (diff < 0) diff = -diff;
+                        if (diff > 12)
+                        {
+                            changedRows++;
+                            if (changedRows >= 3)
+                            {
+                                if (x < minX) minX = x;
+                                if (x > maxX) maxX = x;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                if (dataA != null) srcA.UnlockBits(dataA);
+                if (dataB != null) srcB.UnlockBits(dataB);
+                if (convA != null) convA.Dispose();
+                if (convB != null) convB.Dispose();
+            }
+
+            if (maxX > minX && (maxX - minX) >= 60)
+            {
+                activeX0 = Math.Max(0, minX - 4);
+                activeX1 = Math.Min(xLimit, maxX + 4);
+                return true;
+            }
+            return false;
+        }
+
         public static bool FramesDiffer(byte[][] rowsA, byte[][] rowsB)
         {
             int h = Math.Min(rowsA.Length, rowsB.Length);
             if (h == 0) return false;
-            int stride = Math.Max(1, h / 32);
+            int stride = Math.Max(1, h / 48);
             for (int y = 0; y < h; y += stride)
             {
-                if (RowMad(rowsA[y], rowsB[y]) > 2.0)
+                if (RowMad(rowsA[y], rowsB[y]) > 1.5 || RowMaxDiff(rowsA[y], rowsB[y]) > 24)
                     return true;
             }
             return false;
@@ -122,17 +230,17 @@ namespace SnipDog
             int maxHeader = Math.Min(h / 4, (int)(h * 0.25));
             for (int y = 0; y < maxHeader; y++)
             {
-                if (RowMad(rowsA[y], rowsB[y]) <= madThreshold)
+                if (RowMad(rowsA[y], rowsB[y]) <= madThreshold && RowMaxDiff(rowsA[y], rowsB[y]) <= 24)
                     headerH = y + 1;
                 else
                     break;
             }
 
-            int maxFooter = Math.Min(h / 5, (int)(h * 0.20));
+            int maxFooter = (int)(h * 0.28);
             for (int k = 0; k < maxFooter; k++)
             {
                 int y = h - 1 - k;
-                if (RowMad(rowsA[y], rowsB[y]) <= madThreshold)
+                if (RowMad(rowsA[y], rowsB[y]) <= madThreshold && RowMaxDiff(rowsA[y], rowsB[y]) <= 24)
                     footerH = k + 1;
                 else
                     break;
@@ -141,7 +249,7 @@ namespace SnipDog
             if (headerH + footerH > (int)(h * 0.55))
             {
                 headerH = Math.Min(headerH, h / 4);
-                footerH = Math.Min(footerH, h / 5);
+                footerH = Math.Min(footerH, (int)(h * 0.28));
             }
         }
 
@@ -210,7 +318,7 @@ namespace SnipDog
             if (bodyH < 24) return 0;
 
             double zeroMad = OverlapMad(prevRows, currRows, bodyTop, bodyBot, 0);
-            if (zeroMad <= 1.5)
+            if (zeroMad <= 0.4 && !FramesDiffer(prevRows, currRows))
             {
                 bestMad = zeroMad;
                 return 0;
@@ -296,14 +404,30 @@ namespace SnipDog
             for (int i = 0; i < normalized.Count; i++)
                 signatures[i] = ExtractRowSignatures(normalized[i]);
 
-            int headerH = 0, footerH = 0;
+            int firstDiffIdx = -1;
             for (int i = 0; i < signatures.Length - 1; i++)
             {
                 if (FramesDiffer(signatures[i], signatures[i + 1]))
                 {
-                    DetectStickyMargins(signatures[i], signatures[i + 1], out headerH, out footerH);
+                    firstDiffIdx = i;
                     break;
                 }
+            }
+
+            if (firstDiffIdx >= 0)
+            {
+                int actX0, actX1;
+                if (DetectActiveColumns(normalized[firstDiffIdx], normalized[firstDiffIdx + 1], out actX0, out actX1))
+                {
+                    for (int i = 0; i < normalized.Count; i++)
+                        signatures[i] = ExtractRowSignatures(normalized[i], actX0, actX1);
+                }
+            }
+
+            int headerH = 0, footerH = 0;
+            if (firstDiffIdx >= 0)
+            {
+                DetectStickyMargins(signatures[firstDiffIdx], signatures[firstDiffIdx + 1], out headerH, out footerH);
             }
 
             var slices = new List<Slice>();
@@ -355,16 +479,73 @@ namespace SnipDog
         }
     }
 
+    internal sealed class NonActivatingBorderForm : Form
+    {
+        public Color BorderColor { get; set; }
+
+        public NonActivatingBorderForm()
+        {
+            BorderColor = ColorTranslator.FromHtml("#3B82F6");
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.Manual;
+            TopMost = true;
+            ShowInTaskbar = false;
+            BackColor = Color.Magenta;
+            TransparencyKey = Color.Magenta;
+            DoubleBuffered = true;
+        }
+
+        protected override bool ShowWithoutActivation { get { return true; } }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.ExStyle |= Win32.WS_EX_NOACTIVATE | Win32.WS_EX_TRANSPARENT | Win32.WS_EX_TOOLWINDOW | Win32.WS_EX_TOPMOST;
+                return cp;
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            using (var pen = new Pen(BorderColor, 3f))
+            {
+                e.Graphics.DrawRectangle(pen, 1, 1, Width - 3, Height - 3);
+            }
+        }
+    }
+
+    internal sealed class NonActivatingBadgeForm : Form
+    {
+        protected override bool ShowWithoutActivation { get { return true; } }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.ExStyle |= Win32.WS_EX_NOACTIVATE | Win32.WS_EX_TOOLWINDOW | Win32.WS_EX_TOPMOST;
+                return cp;
+            }
+        }
+    }
+
     public sealed class ScrollCaptureController : IDisposable
     {
         private readonly Timer _timer;
         private readonly List<Bitmap> _frames = new List<Bitmap>();
         private Rectangle _targetRect;
         private byte[][] _prevSig;
-        private int _staleCount;
+        private Bitmap _initialFallback;
         private bool _active;
-        private Form _badge;
-        private Label _badgeLabel;
+        private bool _recording;
+        private NonActivatingBorderForm _border;
+        private NonActivatingBadgeForm _bar;
+        private Label _statusLabel;
+        private Button _primaryBtn;
+        private Button _cancelBtn;
 
         public event Action<Bitmap> Completed;
         public event Action<string> Cancelled;
@@ -376,32 +557,97 @@ namespace SnipDog
         }
 
         public bool IsActive { get { return _active; } }
+        public bool IsRecording { get { return _recording; } }
 
-        public void Start(Rectangle screenRect, Bitmap firstFrame)
+        public void Start(Rectangle screenRect, Bitmap firstFrame, Point? scrollPoint = null)
         {
             StopInternal();
             _targetRect = screenRect;
             _active = true;
-            _staleCount = 0;
+            _recording = false;
+            _initialFallback = firstFrame != null
+                ? firstFrame.Clone(new Rectangle(0, 0, firstFrame.Width, firstFrame.Height), PixelFormat.Format32bppArgb)
+                : null;
+            if (firstFrame != null) firstFrame.Dispose();
 
-            var initial = firstFrame.Clone(new Rectangle(0, 0, firstFrame.Width, firstFrame.Height), PixelFormat.Format32bppArgb);
-            firstFrame.Dispose();
-            _frames.Add(initial);
-            _prevSig = ScrollStitcher.ExtractRowSignatures(initial);
+            Win32.ClearKeyState(Win32.VK_ESCAPE);
+            Win32.ClearKeyState(Win32.VK_RETURN);
 
-            ShowBadge();
-            Cursor.Position = new Point(screenRect.Left + screenRect.Width / 2, screenRect.Top + screenRect.Height / 2);
-            Win32.SendMouseWheel(ScrollStitcher.WheelDeltaStep);
+            ShowOverlayUi();
+            _timer.Interval = 80;
             _timer.Start();
+        }
+
+        public void StartRecording()
+        {
+            if (!_active || _recording) return;
+            _recording = true;
+            ClearFrames();
+
+            Win32.ClearKeyState(Win32.VK_ESCAPE);
+
+            Bitmap first = CaptureTargetFrame();
+            if (first == null && _initialFallback != null)
+            {
+                first = _initialFallback.Clone(new Rectangle(0, 0, _initialFallback.Width, _initialFallback.Height), PixelFormat.Format32bppArgb);
+            }
+            if (first != null)
+            {
+                _frames.Add(first);
+                _prevSig = ScrollStitcher.ExtractRowSignatures(first);
+            }
+
+            if (_border != null)
+            {
+                _border.BorderColor = ColorTranslator.FromHtml("#E53935");
+                _border.Invalidate();
+            }
+            if (_primaryBtn != null)
+            {
+                _primaryBtn.Text = "Stop (Esc)";
+                _primaryBtn.BackColor = ColorTranslator.FromHtml("#DC2626");
+            }
+            UpdateStatus();
+
+            _timer.Interval = ScrollStitcher.CaptureIntervalMs;
+            if (!_timer.Enabled) _timer.Start();
+        }
+
+        private Bitmap CaptureTargetFrame()
+        {
+            Bitmap bmp = new Bitmap(_targetRect.Width, _targetRect.Height, PixelFormat.Format32bppArgb);
+            try
+            {
+                using (var g = Graphics.FromImage(bmp))
+                {
+                    g.CopyFromScreen(_targetRect.Left, _targetRect.Top, 0, 0, _targetRect.Size, CopyPixelOperation.SourceCopy);
+                }
+                return bmp;
+            }
+            catch
+            {
+                bmp.Dispose();
+                return null;
+            }
         }
 
         private void OnTick(object sender, EventArgs e)
         {
             if (!_active) return;
 
-            if (Win32.IsKeyDown(Win32.VK_ESCAPE))
+            if (Win32.WasKeyPressedOrDown(Win32.VK_ESCAPE))
             {
-                Finish();
+                if (_recording) Finish();
+                else Cancel();
+                return;
+            }
+
+            if (!_recording)
+            {
+                if (Win32.WasKeyPressedOrDown(Win32.VK_RETURN))
+                {
+                    StartRecording();
+                }
                 return;
             }
 
@@ -411,49 +657,39 @@ namespace SnipDog
                 return;
             }
 
-            Bitmap next = new Bitmap(_targetRect.Width, _targetRect.Height, PixelFormat.Format32bppArgb);
-            try
+            Bitmap next = CaptureTargetFrame();
+            if (next == null)
             {
-                using (var g = Graphics.FromImage(next))
-                {
-                    g.CopyFromScreen(_targetRect.Left, _targetRect.Top, 0, 0, _targetRect.Size, CopyPixelOperation.SourceCopy);
-                }
-            }
-            catch
-            {
-                next.Dispose();
                 Finish();
                 return;
             }
 
             var sig = ScrollStitcher.ExtractRowSignatures(next);
-            if (!ScrollStitcher.FramesDiffer(_prevSig, sig))
+            if (_prevSig == null || ScrollStitcher.FramesDiffer(_prevSig, sig))
             {
-                next.Dispose();
-                _staleCount++;
-                if (_staleCount >= ScrollStitcher.StaleLimit)
-                {
-                    Finish();
-                    return;
-                }
+                _frames.Add(next);
+                _prevSig = sig;
+                UpdateStatus();
             }
             else
             {
-                _staleCount = 0;
-                _frames.Add(next);
-                _prevSig = sig;
-                UpdateBadge();
+                next.Dispose();
             }
-
-            Win32.SendMouseWheel(ScrollStitcher.WheelDeltaStep);
         }
 
         public void Finish()
         {
             if (!_active) return;
             _active = false;
+            _recording = false;
             _timer.Stop();
-            HideBadge();
+            HideOverlayUi();
+
+            if (_frames.Count == 0 && _initialFallback != null)
+            {
+                _frames.Add(_initialFallback);
+                _initialFallback = null;
+            }
 
             Bitmap stitched = null;
             try
@@ -463,6 +699,7 @@ namespace SnipDog
             finally
             {
                 ClearFrames();
+                DisposeFallback();
             }
 
             if (stitched != null)
@@ -485,9 +722,20 @@ namespace SnipDog
         private void StopInternal()
         {
             _active = false;
+            _recording = false;
             _timer.Stop();
-            HideBadge();
+            HideOverlayUi();
             ClearFrames();
+            DisposeFallback();
+        }
+
+        private void DisposeFallback()
+        {
+            if (_initialFallback != null)
+            {
+                _initialFallback.Dispose();
+                _initialFallback = null;
+            }
         }
 
         private void ClearFrames()
@@ -497,54 +745,139 @@ namespace SnipDog
             _prevSig = null;
         }
 
-        private void ShowBadge()
+        private void ShowOverlayUi()
         {
-            HideBadge();
-            _badge = new Form
+            HideOverlayUi();
+
+            _border = new NonActivatingBorderForm
+            {
+                Location = new Point(_targetRect.Left - 3, _targetRect.Top - 3),
+                Size = new Size(_targetRect.Width + 6, _targetRect.Height + 6),
+                BorderColor = ColorTranslator.FromHtml("#3B82F6")
+            };
+            _border.Show();
+            try { Win32.SetWindowDisplayAffinity(_border.Handle, Win32.WDA_EXCLUDEFROMCAPTURE); } catch { }
+
+            const int barW = 430;
+            const int barH = 44;
+            var screen = Screen.FromRectangle(_targetRect).WorkingArea;
+            int bx = _targetRect.Left + (_targetRect.Width - barW) / 2;
+            if (bx < screen.Left + 8) bx = screen.Left + 8;
+            if (bx + barW > screen.Right - 8) bx = screen.Right - barW - 8;
+
+            int by = _targetRect.Bottom + 10;
+            if (by + barH > screen.Bottom - 8)
+            {
+                by = _targetRect.Top - barH - 10;
+                if (by < screen.Top + 8) by = screen.Bottom - barH - 12;
+            }
+
+            _bar = new NonActivatingBadgeForm
             {
                 FormBorderStyle = FormBorderStyle.None,
                 StartPosition = FormStartPosition.Manual,
                 TopMost = true,
                 ShowInTaskbar = false,
                 BackColor = ColorTranslator.FromHtml("#111827"),
-                Size = new Size(270, 34),
+                Size = new Size(barW, barH),
+                Location = new Point(bx, by)
             };
-            _badge.Location = new Point(_targetRect.Left + Math.Max(0, (_targetRect.Width - 270) / 2), Math.Max(8, _targetRect.Top - 42));
-            _badgeLabel = new Label
+
+            var layout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 3,
+                RowCount = 1,
+                Padding = new Padding(10, 6, 8, 6),
+                BackColor = Color.Transparent
+            };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            _statusLabel = new Label
             {
                 Dock = DockStyle.Fill,
                 ForeColor = ColorTranslator.FromHtml("#F9FAFB"),
                 Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-                TextAlign = ContentAlignment.MiddleCenter,
-                Text = "Scrolling… 1 frame (Esc to stop)"
+                TextAlign = ContentAlignment.MiddleLeft,
+                Text = "Ready — click Start, then scroll down"
             };
-            _badge.Controls.Add(_badgeLabel);
-            _badge.Paint += (s, e) =>
+
+            _primaryBtn = new Button
+            {
+                Text = "Start",
+                AutoSize = true,
+                MinimumSize = new Size(84, 30),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = ColorTranslator.FromHtml("#2563EB"),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+                Cursor = Cursors.Hand,
+                Margin = new Padding(6, 0, 4, 0)
+            };
+            _primaryBtn.FlatAppearance.BorderSize = 0;
+            _primaryBtn.Click += (s, e) =>
+            {
+                if (!_recording) StartRecording();
+                else Finish();
+            };
+
+            _cancelBtn = new Button
+            {
+                Text = "Cancel",
+                AutoSize = true,
+                MinimumSize = new Size(64, 30),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = ColorTranslator.FromHtml("#374151"),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 8.5f),
+                Cursor = Cursors.Hand,
+                Margin = new Padding(2, 0, 0, 0)
+            };
+            _cancelBtn.FlatAppearance.BorderSize = 0;
+            _cancelBtn.Click += (s, e) => Cancel();
+
+            layout.Controls.Add(_statusLabel, 0, 0);
+            layout.Controls.Add(_primaryBtn, 1, 0);
+            layout.Controls.Add(_cancelBtn, 2, 0);
+            _bar.Controls.Add(layout);
+            _bar.Paint += (s, e) =>
             {
                 using (var p = new Pen(ColorTranslator.FromHtml("#3B82F6"), 1.5f))
                 {
-                    e.Graphics.DrawRectangle(p, 0, 0, _badge.Width - 1, _badge.Height - 1);
+                    e.Graphics.DrawRectangle(p, 0, 0, _bar.Width - 1, _bar.Height - 1);
                 }
             };
-            _badge.Show();
+            _bar.Show();
+            try { Win32.SetWindowDisplayAffinity(_bar.Handle, Win32.WDA_EXCLUDEFROMCAPTURE); } catch { }
         }
 
-        private void UpdateBadge()
+        private void UpdateStatus()
         {
-            if (_badgeLabel != null)
+            if (_statusLabel != null)
             {
-                _badgeLabel.Text = string.Format("Scrolling… {0} frames (Esc to stop)", _frames.Count);
+                _statusLabel.Text = string.Format("● {0} {1} — scroll slowly, then Stop",
+                    _frames.Count, _frames.Count == 1 ? "frame" : "frames");
             }
         }
 
-        private void HideBadge()
+        private void HideOverlayUi()
         {
-            if (_badge != null)
+            if (_bar != null)
             {
-                _badge.Close();
-                _badge.Dispose();
-                _badge = null;
-                _badgeLabel = null;
+                _bar.Close();
+                _bar.Dispose();
+                _bar = null;
+                _statusLabel = null;
+                _primaryBtn = null;
+                _cancelBtn = null;
+            }
+            if (_border != null)
+            {
+                _border.Close();
+                _border.Dispose();
+                _border = null;
             }
         }
 
