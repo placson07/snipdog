@@ -2,7 +2,7 @@ param(
     [string]$IdentityName = "PaulLacson.SnipDog",
     [string]$Publisher = "CN=378A8DF5-9B2F-4C7B-A780-E3BF12079F45",
     [string]$PublisherDisplayName = "Paul Lacson",
-    [string]$Version = "1.0.11.0"
+    [string]$Version = "1.0.12.0"
 )
 $ErrorActionPreference = "Stop"
 

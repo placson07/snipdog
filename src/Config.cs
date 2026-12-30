@@ -81,7 +81,7 @@ namespace SnipDog
     public static class AppConfig
     {
         public const string AppName = "SnipDog";
-        public const string Version = "1.0.11";
+        public const string Version = "1.0.12";
         public const string DefaultUpdateRepo = "placson07/snipdog";
 #if STORE_BUILD
         public const bool IsStoreBuild = true;
@@ -91,7 +91,18 @@ namespace SnipDog
         public const string SupportUrl = "https://ko-fi.com/placson07";
         public const string DirectDownloadUrl = "https://github.com/placson07/snipdog/releases/latest/download/SnipDog.zip";
         public const string StoreUrl = "https://apps.microsoft.com/detail/9MVV0R0X7G5B";
+        public const string IssuesUrl = "https://github.com/placson07/snipdog/issues";
         public static string ShareUrl { get { return IsStoreBuild ? StoreUrl : DirectDownloadUrl; } }
+        public static string BuildBugReportUrl()
+        {
+            string edition = IsStoreBuild ? "Microsoft Store" : "Standalone";
+            string os = "";
+            try { os = Environment.OSVersion.VersionString; } catch { }
+            string body = "SnipDog v" + Version + " (" + edition + ")"
+                + (string.IsNullOrEmpty(os) ? "" : " | " + os)
+                + "\n\n**What happened:**\n\n\n**Steps to reproduce:**\n1. \n";
+            return IssuesUrl + "/new?labels=bug&body=" + Uri.EscapeDataString(body);
+        }
         public const string DefaultColorHex = "#E53935";
         public const string DefaultSizeKey = "M";
         public const string DefaultFilenameFormat = "SnipDog_{yyyy}{MM}{dd}_{HH}{mm}{ss}";

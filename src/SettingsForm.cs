@@ -341,7 +341,7 @@ namespace SnipDog
                 };
                 _autoUpdateCheck = new CheckBox
                 {
-                    Text = "Check for updates automatically (startup + every 4 hours)",
+                    Text = "Check for updates automatically (startup + daily)",
                     Checked = _working.AutoCheckUpdates,
                     AutoSize = true,
                     Margin = new Padding(0, 8, 0, 2)
@@ -420,7 +420,7 @@ namespace SnipDog
             };
             _shareLink = new LinkLabel
             {
-                Text = "Copy Share Link",
+                Text = "Share SnipDog",
                 AutoSize = true,
                 LinkBehavior = LinkBehavior.HoverUnderline,
                 Margin = new Padding(0, 0, 14, 0)

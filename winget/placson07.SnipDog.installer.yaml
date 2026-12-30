@@ -1,13 +1,13 @@
 ﻿# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
 
 PackageIdentifier: placson07.SnipDog
-PackageVersion: 1.0.10
+PackageVersion: 1.0.12
 InstallerType: portable
 Commands:
   - snipdog
 Installers:
   - Architecture: neutral
-    InstallerUrl: https://github.com/placson07/snipdog/releases/download/v1.0.10/SnipDog.exe
-    InstallerSha256: 3DC119AA07922785B8CE1C71C622FB79482B52AE0735D0484AAD87E5F3E0311C
+    InstallerUrl: https://github.com/placson07/snipdog/releases/download/v1.0.12/SnipDog.exe
+    InstallerSha256: 96D11D13740FD38B8B256F0481A7A59F769D1A64545C78B200DA81B477B4762E
 ManifestType: installer
 ManifestVersion: 1.6.0

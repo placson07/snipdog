@@ -1,11 +1,11 @@
 # SnipDog
 
-A lightweight, single-file Windows screenshot, annotation, scrolling capture, video clip, and offline text-copy tool — **~235 KB**, launches in **~0.1s**, zero installer, zero admin rights, and **100% free & open source (MIT)**.
+A lightweight, single-file Windows screenshot, annotation, scrolling capture, video clip, and offline text-copy tool — **~238 KB**, launches in **~0.1s**, zero installer, zero admin rights, and **100% free & open source (MIT)**.
 
 ## Download (1 Click — No GitHub Browsing Needed)
 
 - **Direct download (recommended):** [**Download `SnipDog.zip`**](https://github.com/placson07/snipdog/releases/latest/download/SnipDog.zip) *(always grabs the latest version — contains `SnipDog.exe` + `README.txt`)*
-- **Versioned release & checksums:** [SnipDog v1.0.11](https://github.com/placson07/snipdog/releases/latest) (`SnipDog-v1.0.11.zip` or `SnipDog.exe`)
+- **Versioned release & checksums:** [SnipDog v1.0.12](https://github.com/placson07/snipdog/releases/latest) (`SnipDog-v1.0.12.zip` or `SnipDog.exe`)
 - **Microsoft Store & WinGet:** Submissions pending approval. Direct download above works right now on stock **Windows 10 and Windows 11**.
 
 ## Quick Start
@@ -24,8 +24,8 @@ A lightweight, single-file Windows screenshot, annotation, scrolling capture, vi
 - **Clean annotation editor:** `Select` (`V`), `Arrow` (`A`), `Box` (`R`), `Oval` (`O`), `Text` (`T`), `Step` (`N`), `Highlight` (`H`, with contextual **Opacity %** from `20%` to `100%`), and `Crop…` (`C`), plus matched vector eyedropper next to the color swatches and Undo/Redo.
 - **Offline text copy (`Ctrl+Shift+O`):** Grab text directly from screenshots using Windows's built-in OCR — **zero internet, zero cloud upload, $0**.
 - **Custom save folder & filename format:** Configure your output folder (default `Pictures\SnipDog`) and filename template (`{date}`, `{time}`, `{yyyy}`, `{MM}`, `{dd}`, `{HH}`, `{mm}`, `{ss}`) in **Settings → General**.
-- **System / Light / Dark themes, custom shortcuts & 1-click Share Link:** Copy a ready-to-share download link right from **Settings**.
-- **Auto-updates:** Checks GitHub Releases automatically (can be turned off in Settings).
+- **System / Light / Dark themes, custom shortcuts, `Share SnipDog` & `Report a bug`:** Copy a ready-to-share download link from **Settings**, and file pre-filled bug reports right from the welcome screen.
+- **Auto-updates:** Checks GitHub Releases at startup + daily (can be turned off in Settings; manual **Check Now** always works).
 
 ## Build From Source
 

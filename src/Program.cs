@@ -126,6 +126,7 @@ namespace SnipDog
         private readonly ToolStripMenuItem _menuScroll;
         private readonly ToolStripMenuItem _menuRecord;
         private readonly Timer _periodicUpdateTimer;
+        private readonly Timer _trayClickTimer;
         private UpdateInfo _availableUpdate;
 
         public SnipDogTrayContext(SingleInstanceGuard guard, bool showUpdatedToast, bool skipAutoUpdate = false)
@@ -272,11 +273,28 @@ namespace SnipDog
                 ContextMenuStrip = menu,
                 Visible = true
             };
-            _tray.DoubleClick += (s, e) => ShowEditor();
-            _tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) BeginRegionCapture(false); };
+            _trayClickTimer = new Timer { Interval = Math.Max(150, SystemInformation.DoubleClickTime) };
+            _trayClickTimer.Tick += (s, e) =>
+            {
+                _trayClickTimer.Stop();
+                BeginRegionCapture(false);
+            };
+            _tray.DoubleClick += (s, e) =>
+            {
+                _trayClickTimer.Stop();
+                ShowEditor();
+            };
+            _tray.MouseClick += (s, e) =>
+            {
+                if (e.Button == MouseButtons.Left)
+                {
+                    _trayClickTimer.Stop();
+                    _trayClickTimer.Start();
+                }
+            };
 
             RefreshTrayMenuLabels();
-            RegisterHotkeys(false);
+            RegisterHotkeys(true);
 
             if (showUpdatedToast)
             {
@@ -284,7 +302,7 @@ namespace SnipDog
                 _editor.ShowToast("Updated to SnipDog v" + AppConfig.Version + "!", 4000);
             }
 
-            _periodicUpdateTimer = new Timer { Interval = 4 * 60 * 60 * 1000 }; // 4 hours
+            _periodicUpdateTimer = new Timer { Interval = 24 * 60 * 60 * 1000 }; // 1 day
             _periodicUpdateTimer.Tick += async (s, e) => await SilentPeriodicUpdateCheckAsync();
             if (!AppConfig.IsStoreBuild && _settings.AutoCheckUpdates && !skipAutoUpdate)
             {
@@ -468,11 +486,17 @@ namespace SnipDog
             try
             {
                 var info = await GitHubUpdater.CheckForUpdateAsync(_settings.UpdateRepo, AppConfig.Version);
-                _settings.LastUpdateCheckUtc = DateTime.UtcNow.ToString("o");
-                _store.Save(_settings);
+                if (string.IsNullOrEmpty(info.ErrorMessage))
+                {
+                    _settings.LastUpdateCheckUtc = DateTime.UtcNow.ToString("o");
+                    _store.Save(_settings);
+                }
                 if (info.UpdateAvailable)
                 {
-                    _editor.BeginInvoke((Action)(() => ApplyUpdateIndicator(info)));
+                    if (_editor.IsHandleCreated && _editor.InvokeRequired)
+                        _editor.BeginInvoke((Action)(() => ApplyUpdateIndicator(info)));
+                    else
+                        ApplyUpdateIndicator(info);
                     _tray.ShowBalloonTip(5000, "SnipDog Update Available",
                         "SnipDog " + info.TagName + " is ready to install from GitHub.", ToolTipIcon.Info);
                 }
@@ -523,6 +547,8 @@ namespace SnipDog
         private void ExitApp()
         {
             _tray.Visible = false;
+            _trayClickTimer.Stop();
+            _trayClickTimer.Dispose();
             _periodicUpdateTimer.Stop();
             _periodicUpdateTimer.Dispose();
             _hotkeys.Dispose();

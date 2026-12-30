@@ -71,6 +71,7 @@ namespace SnipDog
         private readonly Label _welcomeTitle;
         private readonly Label _welcomeSub;
         private readonly Label _welcomeFeatures;
+        private readonly LinkLabel _welcomeBugLink;
         private readonly TableLayoutPanel _welcomeShortcutsTable;
         private readonly List<Panel> _welcomeRowPanels = new List<Panel>();
         private readonly List<Label> _welcomeKeyLabels = new List<Label>();
@@ -284,8 +285,8 @@ namespace SnipDog
             var gStyle = MakeGroupFlow();
             _styleSlot = new Panel
             {
-                Width = 152,
-                Height = 34,
+                Width = 176,
+                Height = 40,
                 Margin = new Padding(0),
                 Padding = new Padding(0)
             };
@@ -540,9 +541,9 @@ namespace SnipDog
             };
             Canvas.SelectionChanged += item => UpdateContextualStyleControls(item);
 
-            // Welcome pane (Oreo icon + Option 1 hook + unique features + clickable shortcut rows)
+            // Welcome pane (Oreo icon + Option 1 hook + unique features + clickable shortcut rows + Report a bug)
             _welcomePane = BuildWelcomePane(out _welcomeIconBox, out _welcomeTitle, out _welcomeSub, out _welcomeFeatures, out _welcomeShortcutsTable,
-                out _wKeySnip, out _wKeyScroll, out _wKeyRecord, out _wKeyOpen);
+                out _wKeySnip, out _wKeyScroll, out _wKeyRecord, out _wKeyOpen, out _welcomeBugLink);
 
             // Toast overlay
             _toastLabel = new Label
@@ -849,6 +850,13 @@ namespace SnipDog
             _welcomeTitle.ForeColor = _theme.TextPrimary;
             _welcomeSub.ForeColor = _theme.TextSecondary;
             if (_welcomeFeatures != null) _welcomeFeatures.ForeColor = _theme.GroupTitleFg;
+            if (_welcomeBugLink != null)
+            {
+                _welcomeBugLink.LinkColor = _theme.TextSecondary;
+                _welcomeBugLink.VisitedLinkColor = _theme.TextSecondary;
+                _welcomeBugLink.ActiveLinkColor = _theme.SelectedFg;
+                _welcomeBugLink.ForeColor = _theme.TextSecondary;
+            }
 
             _toastLabel.BackColor = _theme.ToastBg;
             _toastLabel.ForeColor = _theme.ToastFg;
@@ -926,6 +934,7 @@ namespace SnipDog
         {
             base.OnHandleCreated(e);
             Win32.EnableDarkTitleBar(Handle, _theme.IsDark);
+            SyncStyleSlotSize();
         }
 
         public void SetForceClose()
@@ -1020,7 +1029,8 @@ namespace SnipDog
             out Label keySnip,
             out Label keyScroll,
             out Label keyRecord,
-            out Label keyOpen)
+            out Label keyOpen,
+            out LinkLabel bugLinkOut)
         {
             var pane = new Panel { Dock = DockStyle.Fill };
             var card = new FlowLayoutPanel
@@ -1098,10 +1108,35 @@ namespace SnipDog
             keyRecord = AddWelcomeActionRow(tableOut, 2, "Alt+Shift+R", "Record video  (no audio)", () => { if (RecordVideoRequested != null) RecordVideoRequested(); });
             keyOpen = AddWelcomeActionRow(tableOut, 3, "Ctrl+O", "Open an image, or drag & drop one here", OpenImageDialog);
 
+            bugLinkOut = new LinkLabel
+            {
+                Text = "Report a bug",
+                UseMnemonic = false,
+                Font = new Font("Segoe UI", 8.5f),
+                AutoSize = true,
+                LinkBehavior = LinkBehavior.HoverUnderline,
+                Margin = new Padding(4, 16, 0, 0),
+                Cursor = Cursors.Hand
+            };
+            bugLinkOut.LinkClicked += (s, e) =>
+            {
+                try
+                {
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = AppConfig.BuildBugReportUrl(),
+                        UseShellExecute = true
+                    });
+                }
+                catch { }
+            };
+            BindHoverTip(bugLinkOut, "Open GitHub Issues to report a bug (pre-fills version info).");
+
             card.Controls.Add(titleRow);
             card.Controls.Add(subOut);
             card.Controls.Add(featuresOut);
             card.Controls.Add(tableOut);
+            card.Controls.Add(bugLinkOut);
             pane.Controls.Add(card);
             pane.Resize += (s, e) =>
             {
@@ -1306,6 +1341,21 @@ namespace SnipDog
         public int ColorSlotLeftX { get { return _colorSlot != null ? _colorSlot.Left : -1; } }
         public string DisplayedOpacityText { get { return _opacityCombo != null ? (_opacityCombo.SelectedItem as string ?? "") : ""; } }
 
+        private void SyncStyleSlotSize()
+        {
+            if (_styleSlot == null) return;
+            Size szPref = _sizeGroup != null ? _sizeGroup.GetPreferredSize(Size.Empty) : Size.Empty;
+            Size opPref = _opacityGroup != null ? _opacityGroup.GetPreferredSize(Size.Empty) : Size.Empty;
+            // Reserve a small buffer so toggling BorderSize=2 across S/M/L never clips or shifts Color swatches.
+            int targetW = Math.Max(szPref.Width, opPref.Width) + 8;
+            int targetH = Math.Max(szPref.Height, opPref.Height) + 2;
+            if (targetW > 0 && targetH > 0)
+            {
+                if (_styleSlot.Width < targetW) _styleSlot.Width = targetW;
+                if (_styleSlot.Height < targetH) _styleSlot.Height = targetH;
+            }
+        }
+
         private void UpdateContextualStyleControls(AnnotationItem selected)
         {
             bool has = Canvas.HasImage;
@@ -1341,6 +1391,7 @@ namespace SnipDog
                     _syncingOpacity = false;
                 }
             }
+            SyncStyleSlotSize();
             if (_styleSlot != null) _styleSlot.PerformLayout();
             if (_row2 != null) _row2.PerformLayout();
         }
@@ -1364,6 +1415,7 @@ namespace SnipDog
         {
             Canvas.SetSizeKey(key);
             RefreshSizeStyles();
+            SyncStyleSlotSize();
         }
 
         private void RefreshSizeStyles()

@@ -1589,6 +1589,23 @@ namespace SnipDog.Tests
                 Application.DoEvents();
                 int xArrow = form.ColorSlotLeftX;
 
+                // Ensure S, M, and L buttons all fit cleanly inside _styleSlot without clipping
+                var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                var styleSlot = (Control)typeof(EditorForm).GetField("_styleSlot", flags).GetValue(form);
+                var sizeBtns = (Dictionary<string, Button>)typeof(EditorForm).GetField("_sizeButtons", flags).GetValue(form);
+                foreach (string k in new[] { "S", "M", "L" })
+                {
+                    form.SelectSize(k);
+                    Application.DoEvents();
+                    Assert(sizeBtns.ContainsKey(k), "Missing size button " + k);
+                    var b = sizeBtns[k];
+                    Assert(b.Right <= styleSlot.ClientSize.Width && b.Bottom <= styleSlot.ClientSize.Height,
+                        string.Format("Size button {0} clipped inside _styleSlot: btn={1} slot={2}", k, b.Bounds, styleSlot.ClientSize));
+                }
+                form.SelectSize("M");
+                Application.DoEvents();
+                Assert(form.ColorSlotLeftX == xArrow, "Color swatches must NOT jump horizontally across S/M/L selection");
+
                 form.SelectTool(SnipTool.Highlight);
                 Application.DoEvents();
                 int xHighlight = form.ColorSlotLeftX;
@@ -1622,6 +1639,29 @@ namespace SnipDog.Tests
             {
                 form.Show();
                 Application.DoEvents();
+                string bugUrl = AppConfig.BuildBugReportUrl();
+                Assert(bugUrl.StartsWith("https://github.com/placson07/snipdog/issues/new?", StringComparison.Ordinal)
+                    && bugUrl.Contains("labels=bug")
+                    && bugUrl.Contains(Uri.EscapeDataString(AppConfig.Version))
+                    && !bugUrl.Contains(" "),
+                    "Invalid bug report URL: " + bugUrl);
+                var bugLink = (LinkLabel)typeof(EditorForm)
+                    .GetField("_welcomeBugLink", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                    .GetValue(form);
+                Assert(bugLink != null && bugLink.Visible && bugLink.Text == "Report a bug",
+                    "Welcome screen must show 'Report a bug' link");
+                // Verify SetAvailableUpdate works safely even before the hidden editor has a handle created
+                using (var hiddenForm = new EditorForm(new AppSettings()))
+                {
+                    Assert(!hiddenForm.IsHandleCreated, "Fresh EditorForm should not have handle yet");
+                    hiddenForm.SetAvailableUpdate(new UpdateInfo
+                    {
+                        TagName = "v9.9.9",
+                        Version = "9.9.9",
+                        UpdateAvailable = true
+                    });
+                    hiddenForm.SetForceClose();
+                }
                 Assert(!form.AreAnnotationToolsEnabled, "Row 2 annotation tools must be disabled on initial load");
                 Assert(!form.IsSizeControlVisible && !form.IsOpacityControlVisible && !form.IsColorSlotVisible, "Style controls must be hidden on initial load");
                 Assert(!form.IsCopyEnabled && !form.IsCopySaveEnabled && !form.IsGrabTextEnabled, "Output actions must be disabled on initial load");
