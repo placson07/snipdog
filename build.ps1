@@ -32,6 +32,7 @@ if (-not (Test-Path $Csc)) {
 Write-Host "Using compiler: $Csc"
 
 $FxDir = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319"
+$WpfDir = "$FxDir\WPF"
 $WinMdDir = "C:\Windows\System32\WinMetadata"
 
 $Refs = @(
@@ -40,11 +41,16 @@ $Refs = @(
     "/r:$FxDir\System.Drawing.dll",
     "/r:$FxDir\System.Windows.Forms.dll",
     "/r:$FxDir\System.Web.Extensions.dll",
+    "/r:$FxDir\System.Xaml.dll",
     "/r:$FxDir\System.IO.Compression.dll",
     "/r:$FxDir\System.IO.Compression.FileSystem.dll",
     "/r:$FxDir\System.Runtime.dll",
     "/r:$FxDir\System.Runtime.InteropServices.WindowsRuntime.dll",
     "/r:$FxDir\System.Runtime.WindowsRuntime.dll",
+    "/r:$WpfDir\PresentationCore.dll",
+    "/r:$WpfDir\PresentationFramework.dll",
+    "/r:$WpfDir\WindowsBase.dll",
+    "/r:$WpfDir\WindowsFormsIntegration.dll",
     "/r:$WinMdDir\Windows.Foundation.winmd",
     "/r:$WinMdDir\Windows.Globalization.winmd",
     "/r:$WinMdDir\Windows.Graphics.winmd",

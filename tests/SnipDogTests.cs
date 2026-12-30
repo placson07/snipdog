@@ -136,6 +136,24 @@ namespace SnipDog.Tests
             Run("IconFactory: Option C renders white badge and red collar", TestOptionCIconColors);
             Run("IconFactory: Update badge draws red dot in top-right corner", TestUpdateBadgeIcon);
 
+            // 9. Save Folder, Color Picker & Silent MP4 Video tests
+            Run("SaveFolder: ResolveSaveDir default and custom + SettingsStore round-trip", TestSaveFolderPersistence);
+            Run("SaveFolder: EnsureSaveDirWithFallback handles invalid path", TestSaveFolderFallback);
+            Run("SaveFolder: MakeVideoFilename collision-safe .mp4 naming", TestMakeVideoFilenameCollisions);
+            Run("ColorPicker: FormatHex, FormatRgb, SamplePixel clamping, Loupe edge flip", TestColorPickerHelpers);
+            Run("Video: NormalizeEvenSize and ComputeRecommendedBitrate", TestVideoMathHelpers);
+            Run("Video: Media Foundation encodes valid 15-frame H.264 MP4 with ftyp header", TestMp4WriterEndToEnd);
+            Run("Video: VideoTrimmer trims 2.0s MP4 down to ~1.0s keeping original safe", TestVideoTrimmerEndToEnd);
+            Run("Editor: Color Picker lives inside Row 2 Color options and ApplyPickedColor shows custom swatch", TestColorPickerInsideStyleRow);
+            Run("VideoPreviewForm: Opens cleanly with MP4 metadata and disposes without error", TestVideoPreviewFormLifecycle);
+            Run("HotkeyWindow: Reports failed invalid hotkey labels individually", TestHotkeyFailureReporting);
+            Run("FilenameFormat: Tokens, sanitization, PNG/MP4, and SettingsStore round-trip", TestFilenameFormat);
+            Run("Highlight: Translucent alpha blending and OpacityChangeCommand undo/redo", TestHighlightItemAndOpacity);
+            Run("Editor: Contextual style swaps Size <-> Opacity when switching to Highlight", TestContextualOpacitySwap);
+            Run("StyleChangeCommand: Recoloring Text and Step preserves large sizes + Undo", TestRecolorPreservesTextAndStepSize);
+            Run("Editor: Pending crop disables Copy/Save/GrabText and Color slot never shifts", TestCropLocksOutputAndZeroColorShift);
+            Run("Editor: Initial load disables all annotation tools and style until image loads", TestInitialLoadDisablesEditTools);
+
             totalSw.Stop();
             Console.WriteLine();
             Console.WriteLine(string.Format("Results: {0} passed, {1} failed  ({2} ms)", _passed, _failed, totalSw.ElapsedMilliseconds));
@@ -1141,7 +1159,7 @@ namespace SnipDog.Tests
                 foreach (Control c in GetAllDescendants(form))
                 {
                     var btn = c as Button;
-                    if (btn != null && (btn.Text == "Arrow" || btn.Text == "Crop" || btn.Text == "Text"))
+                    if (btn != null && (btn.Text == "Arrow" || btn.Text == "Crop…" || btn.Text == "Text"))
                     {
                         string tip = form.GetToolTipText(btn);
                         Assert(!string.IsNullOrEmpty(tip), "missing ToolTip for button " + btn.Text);
@@ -1222,6 +1240,402 @@ namespace SnipDog.Tests
             {
                 yield return c;
                 foreach (var child in GetAllDescendants(c)) yield return child;
+            }
+        }
+
+        private static void TestSaveFolderPersistence()
+        {
+            string def = AppConfig.ResolveSaveDir("");
+            Assert(def.EndsWith("SnipDog", StringComparison.OrdinalIgnoreCase), "default should end with SnipDog, got " + def);
+
+            string tmpDir = Path.Combine(Path.GetTempPath(), "snipdog_test_cfg_" + Guid.NewGuid().ToString("N"));
+            string customOut = Path.Combine(tmpDir, "MyCaptures");
+            string cfgPath = Path.Combine(tmpDir, "settings.json");
+            try
+            {
+                var store = new SettingsStore(cfgPath);
+                var s = new AppSettings { SaveFolder = customOut };
+                store.Save(s);
+                var loaded = store.Load();
+                Assert(string.Equals(loaded.SaveFolder, customOut, StringComparison.OrdinalIgnoreCase), "expected saved SaveFolder to round-trip");
+                Assert(string.Equals(AppConfig.ResolveSaveDir(loaded.SaveFolder), Path.GetFullPath(customOut), StringComparison.OrdinalIgnoreCase), "expected ResolveSaveDir to return custom path");
+            }
+            finally
+            {
+                if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, true);
+            }
+        }
+
+        private static void TestSaveFolderFallback()
+        {
+            bool usedFallback;
+            string warning;
+            string resolved = AppConfig.EnsureSaveDirWithFallback("Z:\\invalid?*path\\SnipDog", out usedFallback, out warning);
+            Assert(usedFallback, "expected fallback for invalid path");
+            Assert(!string.IsNullOrEmpty(warning), "expected warning message on fallback");
+            Assert(Directory.Exists(resolved), "expected fallback dir to exist");
+        }
+
+        private static void TestMakeVideoFilenameCollisions()
+        {
+            string tmpDir = Path.Combine(Path.GetTempPath(), "snipdog_vidname_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tmpDir);
+            try
+            {
+                var ts = new DateTime(2026, 12, 30, 14, 30, 0);
+                string f1 = AppConfig.MakeVideoFilename(tmpDir, ts);
+                Assert(f1 == "SnipDog_20261230_143000.mp4", "unexpected f1: " + f1);
+                File.WriteAllText(Path.Combine(tmpDir, f1), "x");
+                string f2 = AppConfig.MakeVideoFilename(tmpDir, ts);
+                Assert(f2 == "SnipDog_20261230_143000_2.mp4", "unexpected f2: " + f2);
+            }
+            finally
+            {
+                if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, true);
+            }
+        }
+
+        private static void TestColorPickerHelpers()
+        {
+            var red = Color.FromArgb(229, 57, 53);
+            Assert(ColorPickerHelper.FormatHex(red) == "#E53935", "bad hex");
+            Assert(ColorPickerHelper.FormatRgb(red) == "rgb(229, 57, 53)", "bad rgb");
+
+            using (var bmp = new Bitmap(10, 10, PixelFormat.Format32bppArgb))
+            {
+                bmp.SetPixel(0, 0, Color.FromArgb(12, 34, 56));
+                bmp.SetPixel(9, 9, Color.FromArgb(200, 100, 50));
+                var c0 = ColorPickerHelper.SamplePixel(bmp, -5, -5);
+                var c9 = ColorPickerHelper.SamplePixel(bmp, 99, 99);
+                Assert(c0.R == 12 && c0.G == 34 && c0.B == 56, "expected top-left clamp");
+                Assert(c9.R == 200 && c9.G == 100 && c9.B == 50, "expected bottom-right clamp");
+            }
+
+            Point flipped = ColorPickerHelper.ComputeLoupeLocation(new Point(990, 790), new Size(176, 204), new Size(1000, 800), 22);
+            Assert(flipped.X < 990 && flipped.Y < 790, "expected loupe to flip away from bottom-right edge");
+            Assert(flipped.X >= 8 && flipped.Y >= 8, "expected loupe inside surface bounds");
+        }
+
+        private static void TestVideoMathHelpers()
+        {
+            var s = Mp4VideoWriter.NormalizeEvenSize(new Size(301, 203));
+            Assert(s.Width == 300 && s.Height == 202, "expected even rounding down, got " + s);
+            var tiny = Mp4VideoWriter.NormalizeEvenSize(new Size(5, 7));
+            Assert(tiny.Width == 16 && tiny.Height == 16, "expected min 16x16");
+            uint br = Mp4VideoWriter.ComputeRecommendedBitrate(1280, 720, 15);
+            Assert(br >= 1200000 && br <= 8000000, "bitrate out of bounds: " + br);
+        }
+
+        private static void TestMp4WriterEndToEnd()
+        {
+            string tmpFile = Path.Combine(Path.GetTempPath(), "snipdog_test_" + Guid.NewGuid().ToString("N") + ".mp4");
+            try
+            {
+                using (var writer = new Mp4VideoWriter(tmpFile, 321, 241, 15, true))
+                using (var frame = new Bitmap(320, 240, PixelFormat.Format32bppRgb))
+                {
+                    Assert(writer.Width == 320 && writer.Height == 240, "expected normalized 320x240");
+                    for (int i = 0; i < 15; i++)
+                    {
+                        using (var g = Graphics.FromImage(frame))
+                        {
+                            // Top stripe RED, middle GREEN, bottom BLUE + moving white square
+                            g.FillRectangle(Brushes.Red, 0, 0, 320, 80);
+                            g.FillRectangle(Brushes.Lime, 0, 80, 320, 80);
+                            g.FillRectangle(Brushes.Blue, 0, 160, 320, 80);
+                            g.FillRectangle(Brushes.White, 20 + i * 16, 100, 32, 32);
+                        }
+                        long tsHns = i * (10000000L / 15);
+                        writer.WriteFrame(frame, tsHns);
+                    }
+                    writer.FinalizeVideo();
+                    Assert(writer.FramesWritten == 15, "expected 15 frames written");
+                }
+
+                Assert(File.Exists(tmpFile), "expected mp4 file to exist");
+                byte[] bytes = File.ReadAllBytes(tmpFile);
+                Assert(bytes.Length > 1024, "expected non-trivial mp4 size, got " + bytes.Length);
+                string box = System.Text.Encoding.ASCII.GetString(bytes, 4, 4);
+                Assert(box == "ftyp", "expected ISO MP4 ftyp header, got '" + box + "'");
+            }
+            finally
+            {
+                if (File.Exists(tmpFile)) File.Delete(tmpFile);
+            }
+        }
+
+        private static void TestVideoTrimmerEndToEnd()
+        {
+            string tmpDir = Path.Combine(Path.GetTempPath(), "snipdog_trim_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tmpDir);
+            string srcFile = Path.Combine(tmpDir, "src.mp4");
+            string outFile = Path.Combine(tmpDir, "trimmed.mp4");
+            try
+            {
+                using (var writer = new Mp4VideoWriter(srcFile, 320, 240, 15, true))
+                using (var frame = new Bitmap(320, 240, PixelFormat.Format32bppRgb))
+                {
+                    for (int i = 0; i < 30; i++)
+                    {
+                        using (var g = Graphics.FromImage(frame))
+                        {
+                            g.Clear(i < 10 ? Color.Red : (i < 20 ? Color.Green : Color.Blue));
+                            g.FillRectangle(Brushes.White, 10 + i * 8, 100, 24, 24);
+                        }
+                        writer.WriteFrame(frame, i * (10000000L / 15));
+                    }
+                    writer.FinalizeVideo();
+                }
+
+                string trimmed = VideoTrimmer.TrimMp4Async(srcFile, outFile, TimeSpan.FromMilliseconds(400), TimeSpan.FromMilliseconds(1400)).GetAwaiter().GetResult();
+                Assert(File.Exists(srcFile), "original MP4 must remain untouched");
+                Assert(File.Exists(trimmed), "trimmed MP4 must exist");
+                byte[] bytes = File.ReadAllBytes(trimmed);
+                Assert(bytes.Length > 1024, "trimmed MP4 too small: " + bytes.Length);
+                string box = System.Text.Encoding.ASCII.GetString(bytes, 4, 4);
+                Assert(box == "ftyp", "expected ftyp header in trimmed MP4");
+
+                double durSec = VideoTrimmer.ProbeDuration(trimmed).TotalSeconds;
+                Assert(durSec >= 0.7 && durSec <= 1.35, "expected trimmed duration ~1.0s, got " + durSec.ToString("0.000") + "s");
+            }
+            finally
+            {
+                if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, true);
+            }
+        }
+
+        private static void TestColorPickerInsideStyleRow()
+        {
+            using (var form = new EditorForm(new AppSettings()) { StartPosition = FormStartPosition.Manual, Location = new Point(-3000, -3000) })
+            using (var bmp = new Bitmap(300, 200, PixelFormat.Format32bppArgb))
+            {
+                form.ShowImage(bmp, false, "open");
+                Application.DoEvents();
+                Assert(form.ColorPickerIsInsideStyleRow, "expected Pick button inside Row 2 Color options group");
+                Assert(form.CustomSwatchButton != null && !form.CustomSwatchButton.Enabled, "custom swatch slot should start disabled/empty");
+
+                // Add a selected arrow so UndoStack.Changed fires on color apply
+                var arrow = new ArrowItem(new PointF(20, 20), new PointF(120, 80)) { Selected = true };
+                form.Canvas.Items.Add(arrow);
+
+                Color custom = Color.FromArgb(0x12, 0xAB, 0xCD);
+                form.ApplyPickedColor(custom);
+                bool copied = ColorPickerHelper.CopyText(ColorPickerHelper.FormatHex(custom));
+                Assert(form.CustomSwatchButton.Enabled, "expected custom swatch slot to enable after picking non-palette color");
+                Assert(string.Equals(form.Canvas.CurrentColorHex, "#12ABCD", StringComparison.OrdinalIgnoreCase), "expected Canvas.CurrentColorHex=#12ABCD");
+                if (copied)
+                {
+                    Assert(Clipboard.GetText() == "#12ABCD", "expected HEX text to remain on clipboard after applying color");
+                }
+
+                form.SetForceClose();
+                form.Close();
+            }
+        }
+
+        private static void TestVideoPreviewFormLifecycle()
+        {
+            string tmpFile = Path.Combine(Path.GetTempPath(), "snipdog_prev_" + Guid.NewGuid().ToString("N") + ".mp4");
+            try
+            {
+                using (var writer = new Mp4VideoWriter(tmpFile, 320, 240, 15, true))
+                using (var frame = new Bitmap(320, 240, PixelFormat.Format32bppRgb))
+                {
+                    using (var g = Graphics.FromImage(frame)) g.Clear(Color.SteelBlue);
+                    for (int i = 0; i < 6; i++) writer.WriteFrame(frame, i * (10000000L / 15));
+                    writer.FinalizeVideo();
+                }
+
+                using (var prev = new VideoPreviewForm(tmpFile, 6, 400, true, Path.GetDirectoryName(tmpFile), new AppSettings()))
+                {
+                    prev.StartPosition = FormStartPosition.Manual;
+                    prev.Location = new Point(-3000, -3000);
+                    prev.Show();
+                    Application.DoEvents();
+                    Assert(prev.CurrentVideoPath == tmpFile, "expected CurrentVideoPath to match");
+                    Assert(!prev.WasDiscarded, "should not be discarded");
+                    prev.Close();
+                }
+            }
+            finally
+            {
+                if (File.Exists(tmpFile)) File.Delete(tmpFile);
+            }
+        }
+
+        private static void TestHotkeyFailureReporting()
+        {
+            using (var hw = new HotkeyWindow())
+            {
+                List<string> failed;
+                hw.RegisterAll("INVALID_KEY", "", "", "", out failed);
+                Assert(failed.Count == 1 && failed[0].Contains("Capture Region"), "expected failed label for invalid hotkey, got " + string.Join(", ", failed));
+            }
+        }
+
+        private static void TestFilenameFormat()
+        {
+            var ts = new DateTime(2026, 12, 30, 15, 4, 5);
+            Assert(AppConfig.FormatFilenameStem("", ts) == "SnipDog_20261230_150405", "default stem mismatch");
+            Assert(AppConfig.FormatFilenameStem("Shot_{date}_{time}.png", ts) == "Shot_2026-12-30_15-04-05", "token + ext strip mismatch");
+            Assert(AppConfig.FormatFilenameStem("Bug:{yyyy}/{MM}-{dd}", ts) == "Bug_2026_12-30", "invalid char sanitization mismatch");
+            Assert(AppConfig.MakeVideoFilename(null, ts, "Clip_{date}_{time}") == "Clip_2026-12-30_15-04-05.mp4", "video format mismatch");
+
+            string tmpDir = Path.Combine(Path.GetTempPath(), "snipdog_fmt_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tmpDir);
+            string cfgPath = Path.Combine(tmpDir, "settings.json");
+            try
+            {
+                var store = new SettingsStore(cfgPath);
+                store.Save(new AppSettings { FilenameFormat = "Cap_{date}_{time}" });
+                var loaded = store.Load();
+                Assert(loaded.FilenameFormat == "Cap_{date}_{time}", "expected FilenameFormat round-trip, got " + loaded.FilenameFormat);
+            }
+            finally
+            {
+                if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, true);
+            }
+        }
+
+        private static void TestHighlightItemAndOpacity()
+        {
+            using (var bmp = new Bitmap(120, 80, PixelFormat.Format32bppArgb))
+            {
+                using (var g = Graphics.FromImage(bmp)) g.Clear(Color.White);
+                var hl = new HighlightItem(new RectangleF(20, 20, 60, 30), "#FDD835", 40);
+                using (var g = Graphics.FromImage(bmp)) hl.Draw(g, 1f, false);
+
+                // Inside highlight on white background: yellow blended at 40% should tint blue channel significantly down without hitting 0
+                Color inside = bmp.GetPixel(50, 35);
+                Color outside = bmp.GetPixel(5, 5);
+                Assert(outside.R == 255 && outside.G == 255 && outside.B == 255, "outside must stay pure white");
+                Assert(inside.R > 240 && inside.G > 230 && inside.B > 100 && inside.B < 210, "expected translucent yellow blend, got " + inside);
+
+                // Test OpacityChangeCommand undo/redo
+                var stack = new UndoStack();
+                stack.Push(new OpacityChangeCommand(hl, 75));
+                Assert(hl.OpacityPercent == 75, "expected 75% after push");
+                stack.Undo();
+                Assert(hl.OpacityPercent == 40, "expected 40% after undo");
+                stack.Redo();
+                Assert(hl.OpacityPercent == 75, "expected 75% after redo");
+            }
+        }
+
+        private static void TestContextualOpacitySwap()
+        {
+            using (var form = new EditorForm(new AppSettings()) { StartPosition = FormStartPosition.Manual, Location = new Point(-3000, -3000) })
+            using (var bmp = new Bitmap(300, 200, PixelFormat.Format32bppArgb))
+            {
+                form.ShowImage(bmp, false, "open");
+                Application.DoEvents();
+
+                form.SelectTool(SnipTool.Arrow);
+                Assert(form.IsSizeControlVisible && !form.IsOpacityControlVisible, "Arrow should show Size and hide Opacity");
+
+                form.SelectTool(SnipTool.Highlight);
+                Assert(form.IsOpacityControlVisible && !form.IsSizeControlVisible, "Highlight should show Opacity and hide Size");
+
+                form.SelectTool(SnipTool.Text);
+                Assert(form.IsSizeControlVisible && !form.IsOpacityControlVisible, "Text should restore Size and hide Opacity");
+
+                form.SelectTool(SnipTool.Select);
+                Assert(!form.IsSizeControlVisible && !form.IsOpacityControlVisible && !form.IsColorSlotVisible, "Select with no item should hide Style controls");
+
+                // Verify opacity dropdown NEVER lies after selecting a 100% highlight then switching back to Highlight tool
+                var hl = new HighlightItem(new RectangleF(20, 20, 80, 30), "#FDD835", 100) { Selected = true };
+                form.Canvas.Items.Add(hl);
+                var ev = typeof(SnipCanvas).GetField("SelectionChanged", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                var dlg = ev.GetValue(form.Canvas) as Action<AnnotationItem>;
+                if (dlg != null) dlg(hl);
+                Assert(form.DisplayedOpacityText == "100%", "Select on 100% highlight should display 100%");
+
+                form.SelectTool(SnipTool.Highlight);
+                Assert(form.DisplayedOpacityText == "40%" && form.Canvas.CurrentHighlightOpacity == 40,
+                    "Highlight tool must display its actual 40% draw opacity, got " + form.DisplayedOpacityText);
+
+                form.SetForceClose();
+                form.Close();
+            }
+        }
+
+        private static void TestRecolorPreservesTextAndStepSize()
+        {
+            var txt = new TextItem(new PointF(10, 10), "Hello", "#E53935", 28);
+            var step = new StepBadgeItem(1, new PointF(50, 50), "#E53935", 22f);
+            var stack = new UndoStack();
+
+            stack.Push(new StyleChangeCommand(txt, "#1E88E5", null));
+            stack.Push(new StyleChangeCommand(step, "#1E88E5", null));
+            Assert(txt.FontSize == 28 && txt.ColorHex == "#1E88E5", "recoloring Text must preserve FontSize=28, got " + txt.FontSize);
+            Assert(Math.Abs(step.Radius - 22f) < 0.01f && step.ColorHex == "#1E88E5", "recoloring Step must preserve Radius=22, got " + step.Radius);
+
+            stack.Undo();
+            stack.Undo();
+            Assert(txt.FontSize == 28 && txt.ColorHex == "#E53935", "undo must restore Text color & size");
+            Assert(Math.Abs(step.Radius - 22f) < 0.01f && step.ColorHex == "#E53935", "undo must restore Step color & radius");
+        }
+
+        private static void TestCropLocksOutputAndZeroColorShift()
+        {
+            using (var form = new EditorForm(new AppSettings()) { StartPosition = FormStartPosition.Manual, Location = new Point(-3000, -3000), Size = new Size(1120, 720) })
+            using (var bmp = new Bitmap(400, 250, PixelFormat.Format32bppArgb))
+            {
+                form.ShowImage(bmp, false, "open");
+                Application.DoEvents();
+                Assert(form.CropButtonInRow1, "Crop button must live in Row 1");
+
+                form.SelectTool(SnipTool.Arrow);
+                Application.DoEvents();
+                int xArrow = form.ColorSlotLeftX;
+
+                form.SelectTool(SnipTool.Highlight);
+                Application.DoEvents();
+                int xHighlight = form.ColorSlotLeftX;
+                Assert(xArrow == xHighlight, "Color swatches must NOT jump horizontally: Arrow=" + xArrow + " Highlight=" + xHighlight);
+
+                // Start a pending crop selection and confirm Copy/Save/Grab Text disable immediately
+                form.SelectTool(SnipTool.Crop);
+                int cx = form.Canvas.Width / 2;
+                int cy = form.Canvas.Height / 2;
+                InvokeMouse(form.Canvas, "OnMouseDown", MouseButtons.Left, cx - 80, cy - 60);
+                InvokeMouse(form.Canvas, "OnMouseMove", MouseButtons.Left, cx + 80, cy + 60);
+                InvokeMouse(form.Canvas, "OnMouseUp", MouseButtons.Left, cx + 80, cy + 60);
+                Application.DoEvents();
+
+                Assert(!form.IsCopyEnabled && !form.IsCopySaveEnabled && !form.IsGrabTextEnabled,
+                    "Copy Image, Copy & Save, and Grab Text must be disabled while a crop is pending");
+
+                form.Canvas.ClearCropSelection();
+                Application.DoEvents();
+                Assert(form.IsCopyEnabled && form.IsCopySaveEnabled && form.IsGrabTextEnabled,
+                    "Copy Image, Copy & Save, and Grab Text must re-enable after cancelling crop");
+
+                form.SetForceClose();
+                form.Close();
+            }
+        }
+
+        private static void TestInitialLoadDisablesEditTools()
+        {
+            using (var form = new EditorForm(new AppSettings()) { StartPosition = FormStartPosition.Manual, Location = new Point(-3000, -3000), Size = new Size(1120, 720) })
+            {
+                form.Show();
+                Application.DoEvents();
+                Assert(!form.AreAnnotationToolsEnabled, "Row 2 annotation tools must be disabled on initial load");
+                Assert(!form.IsSizeControlVisible && !form.IsOpacityControlVisible && !form.IsColorSlotVisible, "Style controls must be hidden on initial load");
+                Assert(!form.IsCopyEnabled && !form.IsCopySaveEnabled && !form.IsGrabTextEnabled, "Output actions must be disabled on initial load");
+
+                using (var bmp = new Bitmap(300, 200, PixelFormat.Format32bppArgb))
+                {
+                    form.ShowImage(bmp, false, "open");
+                    Application.DoEvents();
+                    Assert(form.AreAnnotationToolsEnabled, "Row 2 annotation tools must enable once an image is loaded");
+                    Assert(form.IsSizeControlVisible && form.IsColorSlotVisible, "Style controls must appear once an image is loaded");
+                }
+
+                form.SetForceClose();
+                form.Close();
             }
         }
     }

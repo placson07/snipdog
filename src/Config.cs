@@ -41,6 +41,8 @@ namespace SnipDog
         public bool AutoCheckUpdates { get; set; }
         public string AfterSnipAction { get; set; } // "minimized" (default), "open", "tray"
         public string Theme { get; set; }           // "system" (default), "light", "dark"
+        public string SaveFolder { get; set; }      // "" = default (Pictures\SnipDog)
+        public string FilenameFormat { get; set; }  // "" = default (SnipDog_{yyyy}{MM}{dd}_{HH}{mm}{ss})
         public string LastUpdateCheckUtc { get; set; }
 
         public AppSettings()
@@ -50,6 +52,8 @@ namespace SnipDog
             AutoCheckUpdates = true;
             AfterSnipAction = "minimized";
             Theme = ThemeManager.ModeSystem;
+            SaveFolder = "";
+            FilenameFormat = "";
             LastUpdateCheckUtc = "";
         }
 
@@ -61,6 +65,8 @@ namespace SnipDog
                 AutoCheckUpdates = AutoCheckUpdates,
                 AfterSnipAction = AfterSnipAction,
                 Theme = Theme,
+                SaveFolder = SaveFolder,
+                FilenameFormat = FilenameFormat,
                 LastUpdateCheckUtc = LastUpdateCheckUtc,
                 Shortcuts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             };
@@ -75,7 +81,7 @@ namespace SnipDog
     public static class AppConfig
     {
         public const string AppName = "SnipDog";
-        public const string Version = "1.0.10";
+        public const string Version = "1.0.11";
         public const string DefaultUpdateRepo = "placson07/snipdog";
 #if STORE_BUILD
         public const bool IsStoreBuild = true;
@@ -83,8 +89,12 @@ namespace SnipDog
         public const bool IsStoreBuild = false;
 #endif
         public const string SupportUrl = "https://ko-fi.com/placson07";
+        public const string DirectDownloadUrl = "https://github.com/placson07/snipdog/releases/latest/download/SnipDog.zip";
+        public const string StoreUrl = "https://apps.microsoft.com/detail/9MVV0R0X7G5B";
+        public static string ShareUrl { get { return IsStoreBuild ? StoreUrl : DirectDownloadUrl; } }
         public const string DefaultColorHex = "#E53935";
         public const string DefaultSizeKey = "M";
+        public const string DefaultFilenameFormat = "SnipDog_{yyyy}{MM}{dd}_{HH}{mm}{ss}";
 
         public static readonly PaletteEntry[] Palette = new[]
         {
@@ -136,12 +146,16 @@ namespace SnipDog
         {
             "global_capture",
             "global_scroll_capture",
+            "global_record_video",
+            "global_color_picker",
         };
 
         public static readonly string[] EditorShortcutKeys = new[]
         {
             "new_snip",
             "scroll_snip",
+            "record_video",
+            "color_picker",
             "open_image",
             "grab_text",
             "copy",
@@ -153,7 +167,7 @@ namespace SnipDog
             "tool_box",
             "tool_oval",
             "tool_step",
-            "tool_blur",
+            "tool_highlight",
             "tool_text",
             "tool_crop",
         };
@@ -161,9 +175,13 @@ namespace SnipDog
         public static readonly Dictionary<string, string> DefaultShortcuts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             { "global_capture", "Alt+Shift+S" },
-            { "global_scroll_capture", "Alt+Shift+D" },
+            { "global_scroll_capture", "Alt+Shift+W" },
+            { "global_record_video", "Alt+Shift+R" },
+            { "global_color_picker", "Alt+Shift+C" },
             { "new_snip", "Ctrl+N" },
-            { "scroll_snip", "Ctrl+Shift+D" },
+            { "scroll_snip", "Ctrl+Shift+W" },
+            { "record_video", "Ctrl+Shift+R" },
+            { "color_picker", "Ctrl+Shift+C" },
             { "open_image", "Ctrl+O" },
             { "grab_text", "Ctrl+Shift+O" },
             { "copy", "Ctrl+C" },
@@ -175,7 +193,7 @@ namespace SnipDog
             { "tool_box", "R" },
             { "tool_oval", "O" },
             { "tool_step", "N" },
-            { "tool_blur", "B" },
+            { "tool_highlight", "H" },
             { "tool_text", "T" },
             { "tool_crop", "C" },
         };
@@ -184,8 +202,12 @@ namespace SnipDog
         {
             { "global_capture", "Capture Region (anywhere)" },
             { "global_scroll_capture", "Scroll Capture (anywhere)" },
+            { "global_record_video", "Record Video (no audio, anywhere)" },
+            { "global_color_picker", "Color Picker (anywhere)" },
             { "new_snip", "New Snip" },
             { "scroll_snip", "Scroll Snip" },
+            { "record_video", "Record Video (no audio)" },
+            { "color_picker", "Color Picker" },
             { "open_image", "Open Image" },
             { "grab_text", "Grab Text (Offline OCR)" },
             { "copy", "Copy to Clipboard" },
@@ -197,7 +219,7 @@ namespace SnipDog
             { "tool_box", "Tool: Box" },
             { "tool_oval", "Tool: Oval / Circle" },
             { "tool_step", "Tool: Step Badge" },
-            { "tool_blur", "Tool: Blur / Redact" },
+            { "tool_highlight", "Tool: Highlight / Redact" },
             { "tool_text", "Tool: Text" },
             { "tool_crop", "Tool: Crop" },
         };
@@ -307,18 +329,102 @@ namespace SnipDog
             return Path.Combine(pictures, AppName);
         }
 
+        public static string ResolveSaveDir(string configured = null)
+        {
+            string trimmed = configured == null ? "" : configured.Trim();
+            if (trimmed.Length == 0) return GetSaveDir();
+            try
+            {
+                return Path.GetFullPath(trimmed);
+            }
+            catch
+            {
+                return trimmed;
+            }
+        }
+
         public static string EnsureSaveDir(string directory = null)
         {
-            string target = string.IsNullOrEmpty(directory) ? GetSaveDir() : directory;
+            string target = ResolveSaveDir(directory);
             Directory.CreateDirectory(target);
             return target;
         }
 
-        public static string MakeFilename(string directory = null, DateTime? now = null)
+        public static string EnsureSaveDirWithFallback(string configured, out bool usedFallback, out string warning)
+        {
+            usedFallback = false;
+            warning = "";
+            string trimmed = configured == null ? "" : configured.Trim();
+            if (trimmed.Length > 0)
+            {
+                try
+                {
+                    string target = Path.GetFullPath(trimmed);
+                    Directory.CreateDirectory(target);
+                    return target;
+                }
+                catch (Exception ex)
+                {
+                    usedFallback = true;
+                    string fallback = EnsureSaveDir(null);
+                    warning = "Custom folder unavailable (" + ex.Message + ") — saved to " + fallback;
+                    return fallback;
+                }
+            }
+            return EnsureSaveDir(null);
+        }
+
+        public static string ResolveFilenameFormat(string configured = null)
+        {
+            string trimmed = configured == null ? "" : configured.Trim();
+            return trimmed.Length == 0 ? DefaultFilenameFormat : trimmed;
+        }
+
+        public static string FormatFilenameStem(string format, DateTime? now = null)
         {
             var dt = now ?? DateTime.Now;
-            string stem = "SnipDog_" + dt.ToString("yyyyMMdd_HHmmss");
-            string filename = stem + ".png";
+            string tpl = ResolveFilenameFormat(format);
+            // Strip optional trailing .png / .mp4 if the user typed one
+            if (tpl.EndsWith(".png", StringComparison.OrdinalIgnoreCase) || tpl.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase))
+                tpl = tpl.Substring(0, tpl.Length - 4);
+
+            string stem = tpl
+                .Replace("{date}", dt.ToString("yyyy-MM-dd"))
+                .Replace("{time}", dt.ToString("HH-mm-ss"))
+                .Replace("{yyyy}", dt.ToString("yyyy"))
+                .Replace("{yy}", dt.ToString("yy"))
+                .Replace("{MM}", dt.ToString("MM"))
+                .Replace("{dd}", dt.ToString("dd"))
+                .Replace("{HH}", dt.ToString("HH"))
+                .Replace("{mm}", dt.ToString("mm"))
+                .Replace("{ss}", dt.ToString("ss"));
+
+            foreach (char bad in Path.GetInvalidFileNameChars())
+            {
+                stem = stem.Replace(bad, '_');
+            }
+            stem = stem.Trim().TrimEnd('.');
+            if (stem.Length == 0)
+            {
+                stem = "SnipDog_" + dt.ToString("yyyyMMdd_HHmmss");
+            }
+            return stem;
+        }
+
+        public static string MakeFilename(string directory = null, DateTime? now = null, string format = null)
+        {
+            return MakeTimestampedFilename(directory, ".png", now, format);
+        }
+
+        public static string MakeVideoFilename(string directory = null, DateTime? now = null, string format = null)
+        {
+            return MakeTimestampedFilename(directory, ".mp4", now, format);
+        }
+
+        private static string MakeTimestampedFilename(string directory, string extension, DateTime? now, string format)
+        {
+            string stem = FormatFilenameStem(format, now);
+            string filename = stem + extension;
             if (string.IsNullOrEmpty(directory))
                 return filename;
 
@@ -326,7 +432,7 @@ namespace SnipDog
             while (File.Exists(Path.Combine(directory, filename)))
             {
                 counter++;
-                filename = stem + "_" + counter + ".png";
+                filename = stem + "_" + counter + extension;
             }
             return filename;
         }
@@ -418,6 +524,18 @@ namespace SnipDog
                     settings.Theme = ThemeManager.NormalizeMode((string)themeObj);
                 }
 
+                object folderObj;
+                if (raw.TryGetValue("save_folder", out folderObj) && folderObj is string)
+                {
+                    settings.SaveFolder = ((string)folderObj).Trim();
+                }
+
+                object fmtObj;
+                if (raw.TryGetValue("filename_format", out fmtObj) && fmtObj is string)
+                {
+                    settings.FilenameFormat = ((string)fmtObj).Trim();
+                }
+
                 object lastObj;
                 if (raw.TryGetValue("last_update_check_utc", out lastObj) && lastObj is string)
                 {
@@ -443,6 +561,8 @@ namespace SnipDog
                 AutoCheckUpdates = settings.AutoCheckUpdates,
                 AfterSnipAction = mode,
                 Theme = ThemeManager.NormalizeMode(settings.Theme),
+                SaveFolder = settings.SaveFolder == null ? "" : settings.SaveFolder.Trim(),
+                FilenameFormat = settings.FilenameFormat == null ? "" : settings.FilenameFormat.Trim(),
                 LastUpdateCheckUtc = settings.LastUpdateCheckUtc ?? "",
                 Shortcuts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             };
@@ -466,6 +586,8 @@ namespace SnipDog
                 { "auto_check_updates", normalized.AutoCheckUpdates },
                 { "after_snip_action", normalized.AfterSnipAction },
                 { "theme", normalized.Theme },
+                { "save_folder", normalized.SaveFolder },
+                { "filename_format", normalized.FilenameFormat },
                 { "last_update_check_utc", normalized.LastUpdateCheckUtc }
             };
 

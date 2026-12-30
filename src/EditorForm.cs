@@ -57,7 +57,6 @@ namespace SnipDog
         private readonly List<Label> _groupCaptions = new List<Label>();
         private readonly List<Button> _standardBtns = new List<Button>();
         private readonly List<Button> _toolIdleBtns = new List<Button>();
-        private readonly List<Button> _welcomeSecondaryBtns = new List<Button>();
 
         private readonly Panel _updateBanner;
         private readonly Label _updateBannerLabel;
@@ -68,9 +67,18 @@ namespace SnipDog
         private readonly Button _cropApply;
         private readonly Button _cropCancel;
         private readonly Panel _welcomePane;
+        private readonly PictureBox _welcomeIconBox;
         private readonly Label _welcomeTitle;
         private readonly Label _welcomeSub;
-        private readonly Button _welcomeSnipBtn;
+        private readonly Label _welcomeFeatures;
+        private readonly TableLayoutPanel _welcomeShortcutsTable;
+        private readonly List<Panel> _welcomeRowPanels = new List<Panel>();
+        private readonly List<Label> _welcomeKeyLabels = new List<Label>();
+        private readonly List<Label> _welcomeDescLabels = new List<Label>();
+        private readonly Label _wKeySnip;
+        private readonly Label _wKeyScroll;
+        private readonly Label _wKeyRecord;
+        private readonly Label _wKeyOpen;
         private readonly StatusStrip _statusStrip;
         private readonly ToolStripStatusLabel _lblDims;
         private readonly ToolStripStatusLabel _lblZoomOut;
@@ -92,14 +100,42 @@ namespace SnipDog
 
         private readonly Button _newSnipBtn;
         private readonly Button _scrollBtn;
+        private readonly Button _recordBtn;
         private readonly Button _openBtn;
+        private readonly Button _colorPickerBtn;
+        private readonly Button _customSwatchBtn;
+        private readonly FlowLayoutPanel _sizeGroup;
+        private readonly FlowLayoutPanel _opacityGroup;
+        private readonly ComboBox _opacityCombo;
+        private readonly Label _opacityCap;
+        private readonly Label _sizeCap;
+        private bool _syncingOpacity;
         private readonly Button _undoBtn;
         private readonly Button _redoBtn;
+        private readonly Button _cropBtn;
         private readonly Button _grabTextBtn;
         private readonly Button _copyBtn;
         private readonly Button _copySaveBtn;
         private readonly Button _settingsBtn;
         private readonly Button _updateBtn;
+        private readonly Panel _styleSlot;
+        private readonly Panel _colorSlot;
+        private readonly Panel _row2ToolsDivider;
+        private readonly Panel _row2StyleDivider;
+        private SnipTool _toolBeforeCrop = SnipTool.Arrow;
+        private bool _inCropMode;
+
+        public Button ColorPickerToolbarButton { get { return _colorPickerBtn; } }
+        public Button CustomSwatchButton { get { return _customSwatchBtn; } }
+        public bool ColorPickerIsInsideStyleRow
+        {
+            get
+            {
+                Control p = _colorPickerBtn;
+                while (p != null) { if (p == _row2) return true; p = p.Parent; }
+                return false;
+            }
+        }
 
         private readonly Dictionary<SnipTool, Button> _toolButtons = new Dictionary<SnipTool, Button>();
         private readonly Dictionary<string, Button> _sizeButtons = new Dictionary<string, Button>();
@@ -115,6 +151,8 @@ namespace SnipDog
 
         public event Action NewSnipRequested;
         public event Action ScrollSnipRequested;
+        public event Action RecordVideoRequested;
+        public event Action ColorPickerRequested;
         public event Action<AppSettings> SettingsChanged;
         public event Action<UpdateInfo> ApplyUpdateRequested;
         public event Func<string, Task<UpdateInfo>> CheckUpdateRequested;
@@ -126,7 +164,7 @@ namespace SnipDog
 
             AutoScaleMode = AutoScaleMode.Dpi;
             Text = "SnipDog — Fast Capture & Annotate";
-            Size = new Size(1060, 720);
+            Size = new Size(1180, 680);
             MinimumSize = new Size(760, 480);
             StartPosition = FormStartPosition.CenterScreen;
             Font = new Font("Segoe UI", 9f);
@@ -157,28 +195,43 @@ namespace SnipDog
             _topBar.RowStyles.Add(new RowStyle(SizeType.Absolute, 1f));
             _topBar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-            // Row 1: [New Snip] Scroll Open │ Undo Redo │ Grab Text Copy [Copy & Save] │ Settings [Update]
+            // Row 1: [New Snip] Scroll Record Open | Undo Redo | Crop… | Grab Text  Copy Image  Copy & Save | Settings [Update]
             _row1 = MakeRowPanel();
             var gCapture = MakeGroupFlow();
             _newSnipBtn = MakeBtn("New Snip", true, (s, e) => { if (NewSnipRequested != null) NewSnipRequested(); });
             _scrollBtn = MakeBtn("Scroll", false, (s, e) => { if (ScrollSnipRequested != null) ScrollSnipRequested(); });
+            _recordBtn = MakeBtn("Record", false, (s, e) => { if (RecordVideoRequested != null) RecordVideoRequested(); });
             _openBtn = MakeBtn("Open", false, (s, e) => OpenImageDialog());
             _standardBtns.Add(_scrollBtn);
+            _standardBtns.Add(_recordBtn);
             _standardBtns.Add(_openBtn);
-            gCapture.Controls.AddRange(new Control[] { _newSnipBtn, _scrollBtn, _openBtn });
+            gCapture.Controls.AddRange(new Control[] { _newSnipBtn, _scrollBtn, _recordBtn, _openBtn });
 
             var gHistory = MakeGroupFlow();
             _undoBtn = MakeBtn("Undo", false, (s, e) => PerformUndo());
             _redoBtn = MakeBtn("Redo", false, (s, e) => PerformRedo());
+            _undoBtn.Paint += OnDisabledReadablePaint;
+            _redoBtn.Paint += OnDisabledReadablePaint;
             _standardBtns.Add(_undoBtn);
             _standardBtns.Add(_redoBtn);
             gHistory.Controls.AddRange(new Control[] { _undoBtn, _redoBtn });
 
+            var gTransform = MakeGroupFlow();
+            _cropBtn = MakeBtn("Crop…", false, (s, e) => ToggleCropMode());
+            _cropBtn.Paint += OnDisabledReadablePaint;
+            _standardBtns.Add(_cropBtn);
+            gTransform.Controls.Add(_cropBtn);
+
             var gOutput = MakeGroupFlow();
-            _grabTextBtn = MakeBtn("Grab Text", true, async (s, e) => await GrabTextAsync());
-            _copyBtn = MakeBtn("Copy", false, (s, e) => CopyToClipboard());
-            _copySaveBtn = MakeBtn("Copy & Save", true, (s, e) => CopyAndSave());
+            _grabTextBtn = MakeBtn("Grab Text", false, async (s, e) => await GrabTextAsync());
+            _copyBtn = MakeBtn("Copy Image", false, (s, e) => CopyToClipboard());
+            _copySaveBtn = MakeBtn("Copy & Save", false, (s, e) => CopyAndSave());
+            _grabTextBtn.Paint += OnDisabledReadablePaint;
+            _copyBtn.Paint += OnDisabledReadablePaint;
+            _copySaveBtn.Paint += OnDisabledReadablePaint;
+            _standardBtns.Add(_grabTextBtn);
             _standardBtns.Add(_copyBtn);
+            _standardBtns.Add(_copySaveBtn);
             gOutput.Controls.AddRange(new Control[] { _grabTextBtn, _copyBtn, _copySaveBtn });
 
             var gApp = MakeGroupFlow();
@@ -189,12 +242,24 @@ namespace SnipDog
             gApp.Controls.AddRange(new Control[] { _settingsBtn, _updateBtn });
 
             _row1.Controls.Add(gCapture);
-            _row1.Controls.Add(MakeVerticalDivider());
+            _row1.Controls.Add(MakeVerticalDivider(24, 6));
             _row1.Controls.Add(gHistory);
-            _row1.Controls.Add(MakeVerticalDivider());
+            _row1.Controls.Add(MakeVerticalDivider(24, 6));
+            _row1.Controls.Add(gTransform);
+            _row1.Controls.Add(MakeVerticalDivider(24, 6));
             _row1.Controls.Add(gOutput);
-            _row1.Controls.Add(MakeVerticalDivider());
+            _row1.Controls.Add(MakeVerticalDivider(24, 6));
             _row1.Controls.Add(gApp);
+            foreach (Control grp in _row1.Controls)
+            {
+                var fp = grp as FlowLayoutPanel;
+                if (fp == null) continue;
+                foreach (Control child in fp.Controls)
+                {
+                    var b = child as Button;
+                    if (b != null) b.Padding = new Padding(6, 2, 6, 2);
+                }
+            }
 
             // Hairline horizontal row divider
             _rowDivider = new Panel
@@ -204,33 +269,79 @@ namespace SnipDog
                 Margin = new Padding(0, 4, 0, 4)
             };
 
-            // Row 2: Select Arrow Box Oval Step Blur Text Crop │ Size S M L │ Color ■ ■ ■ ■ ■ ■ ■
+            // Row 2: Select [Arrow] Box Oval Text Step Highlight | [Fixed-width Size / Opacity slot] | Color [7 swatches] [Custom slot] [Eyedropper]
             _row2 = MakeRowPanel();
             var gTools = MakeGroupFlow();
             AddToolBtn(gTools, SnipTool.Select, "Select");
             AddToolBtn(gTools, SnipTool.Arrow, "Arrow");
             AddToolBtn(gTools, SnipTool.Box, "Box");
             AddToolBtn(gTools, SnipTool.Oval, "Oval");
-            AddToolBtn(gTools, SnipTool.Step, "Step");
-            AddToolBtn(gTools, SnipTool.Blur, "Blur");
             AddToolBtn(gTools, SnipTool.Text, "Text");
-            AddToolBtn(gTools, SnipTool.Crop, "Crop");
+            AddToolBtn(gTools, SnipTool.Step, "Step");
+            AddToolBtn(gTools, SnipTool.Highlight, "Highlight");
 
-            // Keep Size & Color together inside one unified style group so they never split across rows
+            // Fixed-width contextual style slot so Color swatches NEVER jump horizontally between Arrow & Highlight
             var gStyle = MakeGroupFlow();
-            var sizeCap = MakeCaption("Size");
-            gStyle.Controls.Add(sizeCap);
+            _styleSlot = new Panel
+            {
+                Width = 152,
+                Height = 34,
+                Margin = new Padding(0),
+                Padding = new Padding(0)
+            };
+
+            _sizeGroup = MakeGroupFlow();
+            _sizeCap = MakeCaption("Size");
+            _sizeGroup.Controls.Add(_sizeCap);
             foreach (var key in new[] { "S", "M", "L" })
             {
                 string k = key;
                 var b = MakeBtn(k, false, (s, e) => SelectSize(k));
                 b.MinimumSize = new Size(34, 30);
                 _sizeButtons[k] = b;
-                gStyle.Controls.Add(b);
+                _sizeGroup.Controls.Add(b);
             }
-            gStyle.Controls.Add(MakeVerticalDivider(22, 8));
+            _styleSlot.Controls.Add(_sizeGroup);
+
+            _opacityGroup = MakeGroupFlow();
+            _opacityCap = MakeCaption("Opacity");
+            _opacityGroup.Controls.Add(_opacityCap);
+            _opacityCombo = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                FlatStyle = FlatStyle.Flat,
+                Width = 58,
+                Font = new Font("Segoe UI", 8.5f),
+                Margin = new Padding(0, 5, 2, 2)
+            };
+            _opacityCombo.Items.AddRange(new object[] { "20%", "30%", "40%", "50%", "60%", "75%", "90%", "100%" });
+            _opacityCombo.SelectedItem = "40%";
+            _opacityCombo.SelectedIndexChanged += (s, e) =>
+            {
+                if (_syncingOpacity) return;
+                string txt = (_opacityCombo.SelectedItem as string ?? "40%").TrimEnd('%');
+                int pct;
+                if (int.TryParse(txt, out pct)) Canvas.SetHighlightOpacity(pct);
+            };
+            BindHoverTip(_opacityCombo, "Opacity (%): 20–60% for highlighting text, 100% + dark color for solid redaction.");
+            _opacityGroup.Controls.Add(_opacityCombo);
+            _opacityGroup.Visible = false;
+            _styleSlot.Controls.Add(_opacityGroup);
+            gStyle.Controls.Add(_styleSlot);
+
+            _row2StyleDivider = MakeVerticalDivider(22, 8);
+            gStyle.Controls.Add(_row2StyleDivider);
+
+            _colorSlot = new Panel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Margin = new Padding(0),
+                Padding = new Padding(0)
+            };
+            var gColor = MakeGroupFlow();
             var colorCap = MakeCaption("Color");
-            gStyle.Controls.Add(colorCap);
+            gColor.Controls.Add(colorCap);
             foreach (var entry in AppConfig.Palette)
             {
                 var pe = entry;
@@ -240,21 +351,69 @@ namespace SnipDog
                     Height = 24,
                     FlatStyle = FlatStyle.Flat,
                     BackColor = pe.Color,
-                    Font = new Font("Segoe UI", 9f, FontStyle.Bold),
                     Margin = new Padding(2, 4, 2, 4),
                     Cursor = Cursors.Hand,
                     Tag = pe.Hex,
-                    TextAlign = ContentAlignment.MiddleCenter
+                    Text = "",
+                    TabStop = false
                 };
-                sw.FlatAppearance.BorderSize = 1;
+                sw.FlatAppearance.BorderSize = 0;
+                sw.Paint += OnSwatchPaint;
                 sw.Click += (s, e) => SelectColor(pe.Hex);
                 _colorButtons[pe.Hex] = sw;
                 BindHoverTip(sw, "Color: " + pe.Name + " (" + pe.Hex + ") — applies to new or selected items.");
-                gStyle.Controls.Add(sw);
+                gColor.Controls.Add(sw);
             }
 
+            // Matched 24x24 vector eyedropper button sitting right beside the 7 palette swatches
+            _colorPickerBtn = new Button
+            {
+                Width = 24,
+                Height = 24,
+                FlatStyle = FlatStyle.Flat,
+                Margin = new Padding(3, 4, 2, 4),
+                Cursor = Cursors.Hand,
+                Text = "",
+                TabStop = false
+            };
+            _colorPickerBtn.FlatAppearance.BorderSize = 1;
+            _colorPickerBtn.Paint += OnEyedropperPaint;
+            _colorPickerBtn.Click += (s, e) => { if (ColorPickerRequested != null) ColorPickerRequested(); };
+            _standardBtns.Add(_colorPickerBtn);
+            gColor.Controls.Add(_colorPickerBtn);
+
+            // Reserved custom swatch slot sits to the RIGHT of the eyedropper and stays completely invisible until filled
+            _customSwatchBtn = new Button
+            {
+                Width = 24,
+                Height = 24,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.Transparent,
+                Margin = new Padding(2, 4, 2, 4),
+                Cursor = Cursors.Default,
+                Tag = "",
+                Text = "",
+                TabStop = false,
+                Enabled = false,
+                Visible = true
+            };
+            _customSwatchBtn.FlatAppearance.BorderSize = 0;
+            _customSwatchBtn.Paint += OnSwatchPaint;
+            _customSwatchBtn.Click += (s, e) =>
+            {
+                string hex = _customSwatchBtn.Tag as string;
+                if (!string.IsNullOrEmpty(hex)) SelectColor(hex);
+            };
+            BindHoverTip(_customSwatchBtn, "");
+            gColor.Controls.Add(_customSwatchBtn);
+
+            _colorSlot.Controls.Add(gColor);
+            gStyle.Controls.Add(_colorSlot);
+
+            // Vertical divider tighter spacing inside Row 2 so Tools + Style fit comfortably on one line
             _row2.Controls.Add(gTools);
-            _row2.Controls.Add(MakeVerticalDivider());
+            _row2ToolsDivider = MakeVerticalDivider(24, 6);
+            _row2.Controls.Add(_row2ToolsDivider);
             _row2.Controls.Add(gStyle);
 
             _topBar.Controls.Add(_row1, 0, 0);
@@ -303,7 +462,7 @@ namespace SnipDog
             };
             _cropApply = MakeBtn("Apply Crop (Enter)", true, (s, e) => ApplyCropWithFeedback());
             _cropApply.Margin = new Padding(0, 0, 6, 0);
-            _cropCancel = MakeBtn("Cancel Crop (Esc)", false, (s, e) => Canvas.ClearCropSelection());
+            _cropCancel = MakeBtn("Cancel Crop (Esc)", false, (s, e) => { Canvas.ClearCropSelection(); ExitCropMode(); });
             _cropCancel.Margin = new Padding(0, 0, 12, 0);
             _standardBtns.Add(_cropCancel);
             _cropLbl = new Label
@@ -365,6 +524,7 @@ namespace SnipDog
                 {
                     _cropLbl.Text = string.Format("Crop area: {0} × {1} px — press Enter or click Apply Crop", Canvas.CropRect.Width, Canvas.CropRect.Height);
                 }
+                UpdateActionStates();
                 PerformLayout();
             };
             Canvas.UndoStack.Changed += () =>
@@ -378,9 +538,11 @@ namespace SnipDog
                     }
                 }
             };
+            Canvas.SelectionChanged += item => UpdateContextualStyleControls(item);
 
-            // Welcome pane
-            _welcomePane = BuildWelcomePane(out _welcomeTitle, out _welcomeSub, out _welcomeSnipBtn);
+            // Welcome pane (Oreo icon + Option 1 hook + unique features + clickable shortcut rows)
+            _welcomePane = BuildWelcomePane(out _welcomeIconBox, out _welcomeTitle, out _welcomeSub, out _welcomeFeatures, out _welcomeShortcutsTable,
+                out _wKeySnip, out _wKeyScroll, out _wKeyRecord, out _wKeyOpen);
 
             // Toast overlay
             _toastLabel = new Label
@@ -464,7 +626,39 @@ namespace SnipDog
             if (!Canvas.HasCropSelection) return;
             if (Canvas.ApplyCrop())
             {
-                ShowToast(string.Format("Cropped to {0} × {1} px — copied to clipboard!", Canvas.ImageSize.Width, Canvas.ImageSize.Height), 3000);
+                int w = Canvas.ImageSize.Width;
+                int h = Canvas.ImageSize.Height;
+                ExitCropMode();
+                ShowToast(string.Format("Cropped to {0} × {1} px — copied to clipboard!", w, h), 3000);
+            }
+        }
+
+        private void ToggleCropMode()
+        {
+            if (!Canvas.HasImage) return;
+            if (_inCropMode)
+            {
+                Canvas.ClearCropSelection();
+                ExitCropMode();
+                return;
+            }
+            _toolBeforeCrop = Canvas.CurrentTool == SnipTool.Crop ? SnipTool.Arrow : Canvas.CurrentTool;
+            _inCropMode = true;
+            SelectTool(SnipTool.Crop);
+            ShowToast("Drag the area to keep — press Enter to apply or Esc to cancel.", 2800);
+        }
+
+        private void ExitCropMode()
+        {
+            _inCropMode = false;
+            if (Canvas.CurrentTool == SnipTool.Crop)
+            {
+                SelectTool(_toolBeforeCrop);
+            }
+            else
+            {
+                RefreshToolStyles();
+                UpdateContextualStyleControls(Canvas.PrimarySelectedItem);
             }
         }
 
@@ -480,25 +674,31 @@ namespace SnipDog
         {
             string cap = ShortcutText("global_capture");
             string scr = ShortcutText("global_scroll_capture");
+            string rec = ShortcutText("global_record_video");
+            string pick = ShortcutText("global_color_picker");
             string open = ShortcutText("open_image");
             string undo = ShortcutText("undo");
             string redo = ShortcutText("redo");
             string ocr = ShortcutText("grab_text");
             string copy = ShortcutText("copy");
             string save = ShortcutText("copy_save");
+            string saveFolder = AppConfig.ResolveSaveDir(_settings.SaveFolder);
 
             BindHoverTip(_newSnipBtn, TipWithKey("New Snip", cap, "Drag to capture any screen region, or Enter for full screen."));
             BindHoverTip(_scrollBtn, TipWithKey("Scroll Capture", scr, "Drag a scrollable area, click Start, scroll manually, then click Stop (or Esc)."));
+            BindHoverTip(_recordBtn, TipWithKey("Record Video", rec, "Drag a region to record a video clip (no audio). Pause/Stop anytime; auto-copies file."));
+            BindHoverTip(_colorPickerBtn, TipWithKey("Pick Color", pick, "Sample any screen pixel — applies to annotations + copies HEX (Right-click/Shift: RGB)."));
             BindHoverTip(_openBtn, TipWithKey("Open Image", open, "Load an existing PNG, JPG, BMP, or GIF file."));
             BindHoverTip(_undoBtn, TipWithKey("Undo", undo, "Revert the last change."));
             BindHoverTip(_redoBtn, TipWithKey("Redo", redo, "Re-apply an undone change."));
             BindHoverTip(_grabTextBtn, TipWithKey("Grab Text", ocr, "Copy text from the image using offline Windows OCR."));
             BindHoverTip(_copyBtn, TipWithKey("Copy", copy, "Copy the annotated image to your clipboard."));
-            BindHoverTip(_copySaveBtn, TipWithKey("Copy & Save", save, "Copy to clipboard and save PNG to Pictures\\SnipDog."));
-            BindHoverTip(_settingsBtn, "Settings: Theme (System/Light/Dark), post-snip behavior, shortcuts, and updates.");
+            BindHoverTip(_copySaveBtn, TipWithKey("Copy & Save", save, "Copy to clipboard and save PNG to " + saveFolder + "."));
+            BindHoverTip(_settingsBtn, "Settings: Theme, save folder, post-snip behavior, shortcuts, and updates.");
             BindHoverTip(_updateBtn, "Update Available: Click to download, verify, swap, and restart.");
             BindHoverTip(_bannerLater, "Hide this banner for now (the Update button stays in the toolbar).");
             BindHoverTip(_bannerUpdateNow, "Download the latest release, replace in place, and restart.");
+            BindHoverTip(_cropBtn, TipWithKey("Crop", ShortcutText("tool_crop"), "Drag an area to trim the image. Restores previous tool when done."));
             BindHoverTip(_cropCancel, "Cancel crop selection (Esc) and keep the full image.");
             BindHoverTip(_cropApply, "Crop the screenshot (Enter) to the selected rectangle.");
 
@@ -507,9 +707,8 @@ namespace SnipDog
             SetToolTipForTool(SnipTool.Box, "Box", "tool_box", "Draw a rectangle. Hold Shift for a square.");
             SetToolTipForTool(SnipTool.Oval, "Oval", "tool_oval", "Draw an ellipse. Hold Shift for a circle.");
             SetToolTipForTool(SnipTool.Step, "Step", "tool_step", "Stamp numbered steps (1, 2, 3...).");
-            SetToolTipForTool(SnipTool.Blur, "Blur", "tool_blur", "Drag over sensitive details to hide them.");
+            SetToolTipForTool(SnipTool.Highlight, "Highlight", "tool_highlight", "Drag to highlight (40%) or redact solidly (100% + dark color). Set Opacity % in Row 2.");
             SetToolTipForTool(SnipTool.Text, "Text", "tool_text", "Click inside the image to type a text label (Enter to save).");
-            SetToolTipForTool(SnipTool.Crop, "Crop", "tool_crop", "Drag the area to keep, then press Enter or click Apply Crop.");
 
             foreach (var kv in _sizeButtons)
             {
@@ -517,23 +716,32 @@ namespace SnipDog
                 BindHoverTip(kv.Value, "Size " + kv.Key + " — " + desc + ": Also updates the selected annotation.");
             }
 
-            _defaultStatusHint = string.Format("{0} to snip  ·  {1} for scroll  ·  v{2}",
-                string.IsNullOrEmpty(cap) ? "Tray" : cap,
-                string.IsNullOrEmpty(scr) ? "Scroll" : scr,
-                AppConfig.Version);
+            _defaultStatusHint = "v" + AppConfig.Version;
             _lblMsg.Text = _defaultStatusHint;
 
-            if (_welcomeSnipBtn != null)
-            {
-                _welcomeSnipBtn.Text = string.IsNullOrEmpty(cap) ? "New Snip" : "New Snip (" + cap + ")";
-            }
             if (_welcomeSub != null)
             {
-                _welcomeSub.Text = string.Format(
-                    "Ultra-lean app (~140 KB, tiny RAM) with customizable shortcuts and System/Light/Dark themes.\nPress {0} to snip, {1} for scrolling capture, or drop any image here.\nEvery snip auto-copies to your clipboard — ready to Ctrl+V anywhere.",
-                    string.IsNullOrEmpty(cap) ? "New Snip" : cap,
-                    string.IsNullOrEmpty(scr) ? "Scroll" : scr);
+                string sizeTxt = "235 KB";
+                try
+                {
+                    string asmPath = typeof(AppConfig).Assembly.Location;
+                    if (!string.IsNullOrEmpty(asmPath) && File.Exists(asmPath))
+                    {
+                        long bytes = new FileInfo(asmPath).Length;
+                        if (bytes > 0) sizeTxt = Math.Round(bytes / 1024.0) + " KB";
+                    }
+                }
+                catch { }
+                _welcomeSub.Text = sizeTxt + ". One file. Launches in ~0.1s.\nNo 500 MB+ bloat, no installer, no account. Every snip auto-copies, ready to Ctrl+V anywhere.";
             }
+            if (_welcomeFeatures != null)
+            {
+                _welcomeFeatures.Text = "Scrolling capture  ·  Record & trim video  ·  Numbered steps  ·  Offline text copy  ·  Highlighter";
+            }
+            if (_wKeySnip != null) _wKeySnip.Text = string.IsNullOrEmpty(cap) ? "New Snip" : cap;
+            if (_wKeyScroll != null) _wKeyScroll.Text = string.IsNullOrEmpty(scr) ? "Scroll" : scr;
+            if (_wKeyRecord != null) _wKeyRecord.Text = string.IsNullOrEmpty(rec) ? "Record" : rec;
+            if (_wKeyOpen != null) _wKeyOpen.Text = string.IsNullOrEmpty(open) ? "Open" : open;
         }
 
         private void SetToolTipForTool(SnipTool tool, string name, string shortcutKey, string desc)
@@ -553,11 +761,65 @@ namespace SnipDog
         private void UpdateActionStates()
         {
             bool has = Canvas.HasImage;
-            _copyBtn.Enabled = has;
-            _copySaveBtn.Enabled = has;
-            _grabTextBtn.Enabled = has;
+            bool cropPending = Canvas.HasCropSelection;
+            bool canOutput = has && !cropPending;
+            _cropBtn.Enabled = has;
+            _copyBtn.Enabled = canOutput;
+            _copySaveBtn.Enabled = canOutput;
+            _grabTextBtn.Enabled = canOutput;
             _undoBtn.Enabled = has && Canvas.UndoStack.CanUndo;
             _redoBtn.Enabled = has && Canvas.UndoStack.CanRedo;
+            _undoBtn.Invalidate();
+            _redoBtn.Invalidate();
+
+            // Disable all annotation tools & style controls until there is an image to edit
+            foreach (var b in _toolButtons.Values)
+            {
+                b.Enabled = has;
+                b.Cursor = has ? Cursors.Hand : Cursors.Default;
+            }
+            foreach (var b in _sizeButtons.Values) b.Enabled = has;
+            foreach (var b in _colorButtons.Values) b.Enabled = has;
+            if (_opacityCombo != null) _opacityCombo.Enabled = has;
+            if (_colorPickerBtn != null) _colorPickerBtn.Enabled = has;
+            if (_customSwatchBtn != null)
+            {
+                string customHex = _customSwatchBtn.Tag as string;
+                _customSwatchBtn.Enabled = has && !string.IsNullOrEmpty(customHex);
+            }
+
+            RefreshCropButtonStyle();
+            RefreshToolStyles();
+            UpdateContextualStyleControls(Canvas.PrimarySelectedItem);
+        }
+
+        private void OnDisabledReadablePaint(object sender, PaintEventArgs e)
+        {
+            var btn = sender as Button;
+            if (btn == null || btn.Enabled) return;
+            var g = e.Graphics;
+            g.Clear(_theme.TopBarBg);
+            using (var border = new Pen(_theme.Divider, 1f))
+            {
+                g.DrawRectangle(border, 0, 0, btn.Width - 1, btn.Height - 1);
+            }
+            TextRenderer.DrawText(
+                g,
+                btn.Text,
+                btn.Font,
+                new Rectangle(0, 0, btn.Width, btn.Height),
+                _theme.IsDark ? ColorTranslator.FromHtml("#94A3B8") : ColorTranslator.FromHtml("#64748B"),
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        }
+
+        private void RefreshCropButtonStyle()
+        {
+            if (_cropBtn == null) return;
+            bool active = _inCropMode || Canvas.CurrentTool == SnipTool.Crop;
+            _cropBtn.BackColor = active ? _theme.SelectedBg : _theme.ButtonBg;
+            _cropBtn.ForeColor = active ? _theme.SelectedFg : _theme.ButtonFg;
+            _cropBtn.FlatAppearance.BorderSize = active ? 2 : 1;
+            _cropBtn.FlatAppearance.BorderColor = active ? _theme.SelectedBorder : _theme.ButtonBorder;
         }
 
         public void ApplyTheme(ThemePalette theme)
@@ -586,6 +848,7 @@ namespace SnipDog
             _welcomePane.BackColor = _theme.CanvasBg;
             _welcomeTitle.ForeColor = _theme.TextPrimary;
             _welcomeSub.ForeColor = _theme.TextSecondary;
+            if (_welcomeFeatures != null) _welcomeFeatures.ForeColor = _theme.GroupTitleFg;
 
             _toastLabel.BackColor = _theme.ToastBg;
             _toastLabel.ForeColor = _theme.ToastFg;
@@ -605,21 +868,10 @@ namespace SnipDog
             _cropApply.ForeColor = _theme.BannerBtnFg;
             _cropApply.FlatAppearance.BorderColor = _theme.BannerBtnBg;
 
+            // Keep New Snip as the sole solid primary action on the toolbar; Grab Text & Copy & Save stay neutral
             _newSnipBtn.BackColor = _theme.PrimaryBg;
             _newSnipBtn.ForeColor = _theme.PrimaryFg;
             _newSnipBtn.FlatAppearance.BorderColor = _theme.PrimaryBg;
-
-            _welcomeSnipBtn.BackColor = _theme.PrimaryBg;
-            _welcomeSnipBtn.ForeColor = _theme.PrimaryFg;
-            _welcomeSnipBtn.FlatAppearance.BorderColor = _theme.PrimaryBg;
-
-            _grabTextBtn.BackColor = _theme.AccentBg;
-            _grabTextBtn.ForeColor = _theme.AccentFg;
-            _grabTextBtn.FlatAppearance.BorderColor = _theme.AccentBg;
-
-            _copySaveBtn.BackColor = _theme.SuccessBg;
-            _copySaveBtn.ForeColor = _theme.SuccessFg;
-            _copySaveBtn.FlatAppearance.BorderColor = _theme.SuccessBg;
 
             _updateBtn.BackColor = _theme.BannerBtnBg;
             _updateBtn.ForeColor = _theme.BannerBtnFg;
@@ -633,17 +885,33 @@ namespace SnipDog
                 b.FlatAppearance.MouseOverBackColor = _theme.ButtonHoverBg;
                 b.FlatAppearance.MouseDownBackColor = _theme.ButtonDownBg;
             }
-            foreach (var b in _welcomeSecondaryBtns)
+            foreach (var rp in _welcomeRowPanels)
             {
-                b.BackColor = _theme.ButtonBg;
-                b.ForeColor = _theme.ButtonFg;
-                b.FlatAppearance.BorderColor = _theme.ButtonBorder;
-                b.FlatAppearance.MouseOverBackColor = _theme.ButtonHoverBg;
-                b.FlatAppearance.MouseDownBackColor = _theme.ButtonDownBg;
+                rp.BackColor = _theme.CanvasBg;
+            }
+            foreach (var kl in _welcomeKeyLabels)
+            {
+                kl.BackColor = _theme.TopBarBg;
+                kl.ForeColor = _theme.TextPrimary;
+            }
+            foreach (var dl in _welcomeDescLabels)
+            {
+                dl.ForeColor = _theme.TextSecondary;
+            }
+            if (_welcomeShortcutsTable != null)
+            {
+                _welcomeShortcutsTable.BackColor = _theme.CanvasBg;
             }
 
+            if (_opacityCombo != null)
+            {
+                _opacityCombo.BackColor = _theme.InputBg;
+                _opacityCombo.ForeColor = _theme.InputFg;
+            }
+            if (_colorPickerBtn != null) _colorPickerBtn.Invalidate();
             Canvas.ApplyTheme(_theme);
             RefreshToolStyles();
+            RefreshCropButtonStyle();
             RefreshSizeStyles();
             RefreshColorStyles();
 
@@ -743,7 +1011,16 @@ namespace SnipDog
             _toastTimer.Start();
         }
 
-        private Panel BuildWelcomePane(out Label titleOut, out Label subOut, out Button snipBtnOut)
+        private Panel BuildWelcomePane(
+            out PictureBox iconOut,
+            out Label titleOut,
+            out Label subOut,
+            out Label featuresOut,
+            out TableLayoutPanel tableOut,
+            out Label keySnip,
+            out Label keyScroll,
+            out Label keyRecord,
+            out Label keyOpen)
         {
             var pane = new Panel { Dock = DockStyle.Fill };
             var card = new FlowLayoutPanel
@@ -752,38 +1029,152 @@ namespace SnipDog
                 WrapContents = false,
                 AutoSize = true
             };
+
+            // Title row with built-in Oreo icon (46x46) vertically centered with "SnipDog vX.Y.Z"
+            var titleRow = new TableLayoutPanel
+            {
+                ColumnCount = 2,
+                RowCount = 1,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Margin = new Padding(0, 0, 0, 8),
+                Padding = new Padding(0)
+            };
+            titleRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            titleRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            titleRow.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            iconOut = new PictureBox
+            {
+                Size = new Size(46, 46),
+                SizeMode = PictureBoxSizeMode.Zoom,
+                Image = IconFactory.BuildPoodleBitmap(64),
+                Anchor = AnchorStyles.Left,
+                Margin = new Padding(0, 0, 12, 0),
+                BackColor = Color.Transparent
+            };
             titleOut = new Label
             {
                 Text = "SnipDog  v" + AppConfig.Version,
-                Font = new Font("Segoe UI", 20f, FontStyle.Bold),
+                UseMnemonic = false,
+                Font = new Font("Segoe UI", 22f, FontStyle.Bold),
                 AutoSize = true,
-                Margin = new Padding(0, 0, 0, 6)
+                Anchor = AnchorStyles.Left,
+                Margin = new Padding(0)
             };
+            titleRow.Controls.Add(iconOut, 0, 0);
+            titleRow.Controls.Add(titleOut, 1, 0);
+
             subOut = new Label
             {
                 Text = "",
+                UseMnemonic = false,
                 Font = new Font("Segoe UI", 10.5f),
                 AutoSize = true,
-                Margin = new Padding(0, 0, 0, 16)
+                Margin = new Padding(0, 0, 0, 8)
             };
-            var btnRow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight };
-            snipBtnOut = MakeBtn("New Snip", true, (s, e) => { if (NewSnipRequested != null) NewSnipRequested(); });
-            var wScroll = MakeBtn("Scroll Capture", false, (s, e) => { if (ScrollSnipRequested != null) ScrollSnipRequested(); });
-            var wOpen = MakeBtn("Open Image…", false, (s, e) => OpenImageDialog());
-            _welcomeSecondaryBtns.Add(wScroll);
-            _welcomeSecondaryBtns.Add(wOpen);
-            btnRow.Controls.AddRange(new Control[] { snipBtnOut, wScroll, wOpen });
-            card.Controls.Add(titleOut);
+
+            featuresOut = new Label
+            {
+                Text = "",
+                UseMnemonic = false,
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                AutoSize = true,
+                Margin = new Padding(0, 0, 0, 18)
+            };
+
+            tableOut = new TableLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                ColumnCount = 1,
+                RowCount = 4,
+                Margin = new Padding(0),
+                Padding = new Padding(0)
+            };
+            tableOut.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            keySnip = AddWelcomeActionRow(tableOut, 0, "Alt+Shift+S", "Capture a region  (Enter for full screen)", () => { if (NewSnipRequested != null) NewSnipRequested(); });
+            keyScroll = AddWelcomeActionRow(tableOut, 1, "Alt+Shift+W", "Scrolling capture  (long pages & chats)", () => { if (ScrollSnipRequested != null) ScrollSnipRequested(); });
+            keyRecord = AddWelcomeActionRow(tableOut, 2, "Alt+Shift+R", "Record video  (no audio)", () => { if (RecordVideoRequested != null) RecordVideoRequested(); });
+            keyOpen = AddWelcomeActionRow(tableOut, 3, "Ctrl+O", "Open an image, or drag & drop one here", OpenImageDialog);
+
+            card.Controls.Add(titleRow);
             card.Controls.Add(subOut);
-            card.Controls.Add(btnRow);
+            card.Controls.Add(featuresOut);
+            card.Controls.Add(tableOut);
             pane.Controls.Add(card);
             pane.Resize += (s, e) =>
             {
                 card.Location = new Point(
-                    Math.Max(20, (pane.Width - card.Width) / 2),
-                    Math.Max(20, (pane.Height - card.Height) / 2));
+                    Math.Max(24, (pane.Width - card.Width) / 2),
+                    Math.Max(24, (pane.Height - card.Height) / 2));
             };
             return pane;
+        }
+
+        private Label AddWelcomeActionRow(TableLayoutPanel table, int row, string keyText, string description, Action onClick)
+        {
+            table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            var rowPanel = new Panel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Margin = new Padding(0, 2, 0, 2),
+                Padding = new Padding(4, 3, 12, 3),
+                Cursor = Cursors.Hand
+            };
+            var inner = new FlowLayoutPanel
+            {
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Margin = new Padding(0),
+                Padding = new Padding(0),
+                Cursor = Cursors.Hand
+            };
+            var keyLbl = new Label
+            {
+                Text = keyText,
+                UseMnemonic = false,
+                Font = new Font("Consolas", 9.5f, FontStyle.Bold),
+                AutoSize = true,
+                MinimumSize = new Size(124, 0),
+                TextAlign = ContentAlignment.MiddleCenter,
+                Padding = new Padding(10, 5, 10, 5),
+                Margin = new Padding(0, 0, 14, 0),
+                BorderStyle = BorderStyle.FixedSingle,
+                Cursor = Cursors.Hand
+            };
+            var descLbl = new Label
+            {
+                Text = description,
+                UseMnemonic = false,
+                Font = new Font("Segoe UI", 10f),
+                AutoSize = true,
+                Margin = new Padding(0, 5, 0, 0),
+                Cursor = Cursors.Hand
+            };
+
+            EventHandler clickHandler = (s, e) => { if (onClick != null) onClick(); };
+            EventHandler enterHandler = (s, e) => { rowPanel.BackColor = _theme.ButtonHoverBg; inner.BackColor = _theme.ButtonHoverBg; };
+            EventHandler leaveHandler = (s, e) => { rowPanel.BackColor = _theme.CanvasBg; inner.BackColor = _theme.CanvasBg; };
+            foreach (Control c in new Control[] { rowPanel, inner, keyLbl, descLbl })
+            {
+                c.Click += clickHandler;
+                c.MouseEnter += enterHandler;
+                c.MouseLeave += leaveHandler;
+            }
+
+            inner.Controls.Add(keyLbl);
+            inner.Controls.Add(descLbl);
+            rowPanel.Controls.Add(inner);
+
+            _welcomeRowPanels.Add(rowPanel);
+            _welcomeKeyLabels.Add(keyLbl);
+            _welcomeDescLabels.Add(descLbl);
+            table.Controls.Add(rowPanel, 0, row);
+            return keyLbl;
         }
 
         private static FlowLayoutPanel MakeRowPanel()
@@ -841,10 +1232,37 @@ namespace SnipDog
         private void AddToolBtn(FlowLayoutPanel group, SnipTool tool, string label)
         {
             var b = MakeBtn(label, false, (s, e) => SelectTool(tool));
+            b.Padding = new Padding(6, 2, 6, 2);
             b.FlatAppearance.BorderSize = 0;
+            b.Paint += OnToolBtnPaint;
             _toolButtons[tool] = b;
             _toolIdleBtns.Add(b);
             group.Controls.Add(b);
+        }
+
+        private void OnToolBtnPaint(object sender, PaintEventArgs e)
+        {
+            var btn = sender as Button;
+            if (btn == null || btn.Enabled) return;
+            var g = e.Graphics;
+            g.Clear(_theme.TopBarBg);
+            TextRenderer.DrawText(
+                g,
+                btn.Text,
+                btn.Font,
+                new Rectangle(0, 0, btn.Width, btn.Height),
+                _theme.IsDark ? ColorTranslator.FromHtml("#64748B") : ColorTranslator.FromHtml("#94A3B8"),
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        }
+
+        public bool AreAnnotationToolsEnabled
+        {
+            get
+            {
+                foreach (var b in _toolButtons.Values)
+                    if (!b.Enabled) return false;
+                return _toolButtons.Count > 0;
+            }
         }
 
         private static Button MakeBtn(string text, bool isPrimary, EventHandler onClick)
@@ -869,22 +1287,76 @@ namespace SnipDog
 
         public void SelectTool(SnipTool tool)
         {
+            if (tool != SnipTool.Crop) _inCropMode = false;
+            else _inCropMode = true;
             Canvas.SetTool(tool);
             RefreshToolStyles();
+            RefreshCropButtonStyle();
+            UpdateContextualStyleControls(Canvas.PrimarySelectedItem);
             if (Canvas.Visible) Canvas.Focus();
+        }
+
+        public bool IsOpacityControlVisible { get { return _opacityGroup != null && _opacityGroup.Visible; } }
+        public bool IsSizeControlVisible { get { return _sizeGroup != null && _sizeGroup.Visible; } }
+        public bool IsColorSlotVisible { get { return _colorSlot != null && _colorSlot.Visible; } }
+        public bool IsCopyEnabled { get { return _copyBtn != null && _copyBtn.Enabled; } }
+        public bool IsCopySaveEnabled { get { return _copySaveBtn != null && _copySaveBtn.Enabled; } }
+        public bool IsGrabTextEnabled { get { return _grabTextBtn != null && _grabTextBtn.Enabled; } }
+        public bool CropButtonInRow1 { get { return _cropBtn != null && _cropBtn.Parent != null && _cropBtn.Parent.Parent == _row1; } }
+        public int ColorSlotLeftX { get { return _colorSlot != null ? _colorSlot.Left : -1; } }
+        public string DisplayedOpacityText { get { return _opacityCombo != null ? (_opacityCombo.SelectedItem as string ?? "") : ""; } }
+
+        private void UpdateContextualStyleControls(AnnotationItem selected)
+        {
+            bool has = Canvas.HasImage;
+            bool isSelect = Canvas.CurrentTool == SnipTool.Select;
+            bool isCrop = Canvas.CurrentTool == SnipTool.Crop;
+            bool showAnyStyle = has && !isCrop && (!isSelect || selected != null);
+
+            bool showOpacity = showAnyStyle && (
+                Canvas.CurrentTool == SnipTool.Highlight ||
+                (isSelect && selected is HighlightItem));
+            bool showSize = showAnyStyle && !showOpacity;
+
+            if (_sizeGroup != null) _sizeGroup.Visible = showSize;
+            if (_opacityGroup != null) _opacityGroup.Visible = showOpacity;
+            if (_row2ToolsDivider != null) _row2ToolsDivider.Visible = showAnyStyle;
+            if (_row2StyleDivider != null) _row2StyleDivider.Visible = showAnyStyle;
+            if (_colorSlot != null) _colorSlot.Visible = showAnyStyle;
+
+            // Always synchronize opacity dropdown to the ACTIVE context (selected highlight OR Highlight tool default)
+            if (showOpacity && _opacityCombo != null)
+            {
+                var hl = isSelect ? (selected as HighlightItem) : null;
+                int targetPct = hl != null ? hl.OpacityPercent : Canvas.CurrentHighlightOpacity;
+                string target = targetPct + "%";
+                _syncingOpacity = true;
+                try
+                {
+                    if (_opacityCombo.Items.Contains(target))
+                        _opacityCombo.SelectedItem = target;
+                }
+                finally
+                {
+                    _syncingOpacity = false;
+                }
+            }
+            if (_styleSlot != null) _styleSlot.PerformLayout();
+            if (_row2 != null) _row2.PerformLayout();
         }
 
         private void RefreshToolStyles()
         {
+            bool has = Canvas.HasImage;
             foreach (var kv in _toolButtons)
             {
-                bool active = kv.Key == Canvas.CurrentTool;
+                bool active = has && kv.Key == Canvas.CurrentTool;
                 kv.Value.BackColor = active ? _theme.SelectedBg : _theme.TopBarBg;
-                kv.Value.ForeColor = active ? _theme.SelectedFg : _theme.ButtonFg;
+                kv.Value.ForeColor = active ? _theme.SelectedFg : (has ? _theme.ButtonFg : (_theme.IsDark ? ColorTranslator.FromHtml("#64748B") : ColorTranslator.FromHtml("#94A3B8")));
                 kv.Value.FlatAppearance.BorderSize = active ? 2 : 0;
                 kv.Value.FlatAppearance.BorderColor = _theme.SelectedBorder;
-                kv.Value.FlatAppearance.MouseOverBackColor = active ? _theme.SelectedBg : _theme.ButtonHoverBg;
-                kv.Value.FlatAppearance.MouseDownBackColor = _theme.ButtonDownBg;
+                kv.Value.FlatAppearance.MouseOverBackColor = active ? _theme.SelectedBg : (has ? _theme.ButtonHoverBg : _theme.TopBarBg);
+                kv.Value.FlatAppearance.MouseDownBackColor = has ? _theme.ButtonDownBg : _theme.TopBarBg;
             }
         }
 
@@ -914,16 +1386,134 @@ namespace SnipDog
             RefreshColorStyles();
         }
 
+        public void ApplyPickedColor(Color c)
+        {
+            string hex = ColorPickerHelper.FormatHex(c);
+            bool inPalette = _colorButtons.ContainsKey(hex);
+            if (!inPalette && _customSwatchBtn != null)
+            {
+                _customSwatchBtn.BackColor = c;
+                _customSwatchBtn.Tag = hex;
+                _customSwatchBtn.Enabled = true;
+                _customSwatchBtn.Cursor = Cursors.Hand;
+                BindHoverTip(_customSwatchBtn, "Custom color (" + hex + ") — applies to new or selected items.");
+            }
+            // Apply BEFORE caller copies text so UndoStack.Changed's image auto-copy doesn't overwrite HEX/RGB
+            Canvas.SetColor(hex);
+            RefreshColorStyles();
+        }
+
+        private void OnSwatchPaint(object sender, PaintEventArgs e)
+        {
+            var btn = sender as Button;
+            if (btn == null) return;
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            string hex = btn.Tag as string;
+
+            // Empty reserved custom swatch slot stays cleanly invisible until the user picks a color
+            if (btn == _customSwatchBtn && string.IsNullOrEmpty(hex))
+            {
+                g.Clear(_theme.TopBarBg);
+                return;
+            }
+
+            bool active = !string.IsNullOrEmpty(hex) && hex.Equals(Canvas.CurrentColorHex, StringComparison.OrdinalIgnoreCase);
+
+            var outer = new Rectangle(0, 0, btn.Width - 1, btn.Height - 1);
+            using (var bg = new SolidBrush(btn.BackColor))
+            {
+                g.FillRectangle(bg, outer);
+            }
+
+            if (active)
+            {
+                using (var p = new Pen(_theme.SelectedBorder, 2f))
+                {
+                    g.DrawRectangle(p, 1, 1, btn.Width - 3, btn.Height - 3);
+                }
+                // Crisp vector checkmark centered regardless of DPI / font metrics
+                Color checkColor = ThemeManager.IsLightColor(btn.BackColor) ? Color.FromArgb(17, 24, 39) : Color.White;
+                float w = btn.Width;
+                float h = btn.Height;
+                using (var cp = new Pen(checkColor, 2.2f)
+                {
+                    StartCap = System.Drawing.Drawing2D.LineCap.Round,
+                    EndCap = System.Drawing.Drawing2D.LineCap.Round,
+                    LineJoin = System.Drawing.Drawing2D.LineJoin.Round
+                })
+                {
+                    g.DrawLines(cp, new[]
+                    {
+                        new PointF(w * 0.27f, h * 0.52f),
+                        new PointF(w * 0.44f, h * 0.69f),
+                        new PointF(w * 0.75f, h * 0.34f)
+                    });
+                }
+            }
+            else
+            {
+                using (var p = new Pen(_theme.Divider, 1f))
+                {
+                    g.DrawRectangle(p, outer);
+                }
+            }
+        }
+
+        private void OnEyedropperPaint(object sender, PaintEventArgs e)
+        {
+            var btn = sender as Button;
+            if (btn == null) return;
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.Clear(btn.BackColor);
+
+            using (var border = new Pen(_theme.ButtonBorder, 1f))
+            {
+                g.DrawRectangle(border, 0, 0, btn.Width - 1, btn.Height - 1);
+            }
+
+            // Crisp diagonal vector eyedropper scaled to button box
+            float s = Math.Min(btn.Width, btn.Height);
+            g.TranslateTransform(s * 0.5f, s * 0.5f);
+            g.RotateTransform(-45f);
+            Color ink = _theme.ButtonFg;
+            using (var pen = new Pen(ink, 1.5f)
+            {
+                StartCap = System.Drawing.Drawing2D.LineCap.Round,
+                EndCap = System.Drawing.Drawing2D.LineCap.Round,
+                LineJoin = System.Drawing.Drawing2D.LineJoin.Round
+            })
+            using (var fill = new SolidBrush(ink))
+            {
+                // Rubber bulb
+                g.FillRectangle(fill, 2.2f, -2.5f, 4.4f, 5.0f);
+                // Collar
+                g.DrawLine(pen, 1.6f, -4.0f, 1.6f, 4.0f);
+                // Glass barrel + tip pointing down-left
+                g.DrawPolygon(pen, new[]
+                {
+                    new PointF(1.6f, -2.0f),
+                    new PointF(-4.2f, -2.0f),
+                    new PointF(-6.8f, 0f),
+                    new PointF(-4.2f, 2.0f),
+                    new PointF(1.6f, 2.0f)
+                });
+            }
+            g.ResetTransform();
+        }
+
         private void RefreshColorStyles()
         {
             foreach (var kv in _colorButtons)
             {
-                bool active = kv.Key.Equals(Canvas.CurrentColorHex, StringComparison.OrdinalIgnoreCase);
-                Color swatch = kv.Value.BackColor;
-                kv.Value.Text = active ? "✓" : "";
-                kv.Value.ForeColor = ThemeManager.IsLightColor(swatch) ? Color.FromArgb(17, 24, 39) : Color.White;
-                kv.Value.FlatAppearance.BorderSize = active ? 2 : 1;
-                kv.Value.FlatAppearance.BorderColor = active ? _theme.SelectedBorder : _theme.Divider;
+                kv.Value.Text = "";
+                kv.Value.Invalidate();
+            }
+            if (_customSwatchBtn != null && _customSwatchBtn.Visible)
+            {
+                _customSwatchBtn.Text = "";
+                _customSwatchBtn.Invalidate();
             }
         }
 
@@ -962,6 +1552,7 @@ namespace SnipDog
         private void CopyToClipboard()
         {
             if (!Canvas.HasImage) return;
+            if (Canvas.HasCropSelection) { ShowToast("Apply or cancel crop first (Enter / Esc)."); return; }
             bool ok;
             using (var img = Canvas.ExportImage())
             {
@@ -973,16 +1564,27 @@ namespace SnipDog
         private void CopyAndSave()
         {
             if (!Canvas.HasImage) return;
+            if (Canvas.HasCropSelection) { ShowToast("Apply or cancel crop first (Enter / Esc)."); return; }
             try
             {
-                string dir = AppConfig.EnsureSaveDir();
-                string file = Path.Combine(dir, AppConfig.MakeFilename(dir));
+                bool usedFallback;
+                string warning;
+                bool copyOk;
+                string dir = AppConfig.EnsureSaveDirWithFallback(_settings.SaveFolder, out usedFallback, out warning);
+                string file = Path.Combine(dir, AppConfig.MakeFilename(dir, null, _settings.FilenameFormat));
                 using (var img = Canvas.ExportImage())
                 {
-                    ClipboardHelper.CopyImage(img);
+                    copyOk = ClipboardHelper.CopyImage(img);
                     img.Save(file, ImageFormat.Png);
                 }
-                ShowToast("Copied + Saved: " + Path.GetFileName(file));
+                string msg;
+                if (usedFallback)
+                    msg = copyOk ? warning : (warning + " (clipboard busy)");
+                else if (copyOk)
+                    msg = "Copied + Saved: " + Path.GetFileName(file);
+                else
+                    msg = "Saved " + Path.GetFileName(file) + " (clipboard busy — click Copy to retry)";
+                ShowToast(msg, (usedFallback || !copyOk) ? 4500 : 2600);
             }
             catch (Exception ex)
             {
@@ -993,6 +1595,7 @@ namespace SnipDog
         private async Task GrabTextAsync()
         {
             if (!Canvas.HasImage) { ShowToast("Capture or open an image first."); return; }
+            if (Canvas.HasCropSelection) { ShowToast("Apply or cancel crop first (Enter / Esc)."); return; }
             ShowToast("Scanning text offline…", 10000);
             Bitmap snapshot = Canvas.ExportImage();
             OcrResultData res;
@@ -1108,8 +1711,14 @@ namespace SnipDog
                 if (keyData == Keys.Escape)
                 {
                     Canvas.ClearCropSelection();
+                    ExitCropMode();
                     return true;
                 }
+            }
+            else if (_inCropMode && keyData == Keys.Escape)
+            {
+                ExitCropMode();
+                return true;
             }
             return base.ProcessCmdKey(ref msg, keyData);
         }
@@ -1126,6 +1735,8 @@ namespace SnipDog
 
             if (MatchesShortcut(e, ShortcutText("grab_text"))) { var _ = GrabTextAsync(); e.Handled = true; return; }
             if (MatchesShortcut(e, ShortcutText("scroll_snip"))) { if (ScrollSnipRequested != null) ScrollSnipRequested(); e.Handled = true; return; }
+            if (MatchesShortcut(e, ShortcutText("record_video"))) { if (RecordVideoRequested != null) RecordVideoRequested(); e.Handled = true; return; }
+            if (MatchesShortcut(e, ShortcutText("color_picker"))) { if (ColorPickerRequested != null) ColorPickerRequested(); e.Handled = true; return; }
             if (MatchesShortcut(e, ShortcutText("new_snip"))) { if (NewSnipRequested != null) NewSnipRequested(); e.Handled = true; return; }
             if (MatchesShortcut(e, ShortcutText("open_image"))) { OpenImageDialog(); e.Handled = true; return; }
             if (MatchesShortcut(e, ShortcutText("copy"))) { CopyToClipboard(); e.Handled = true; return; }
@@ -1134,14 +1745,20 @@ namespace SnipDog
             if (MatchesShortcut(e, ShortcutText("redo"))) { PerformRedo(); e.Handled = true; return; }
             if (e.Control && !e.Alt && e.KeyCode == Keys.D0) { Canvas.FitToWindow(); e.Handled = true; return; }
 
+            if (!Canvas.HasImage)
+            {
+                base.OnKeyDown(e);
+                return;
+            }
+
             if (MatchesShortcut(e, ShortcutText("tool_select"))) { SelectTool(SnipTool.Select); e.Handled = true; return; }
             if (MatchesShortcut(e, ShortcutText("tool_arrow"))) { SelectTool(SnipTool.Arrow); e.Handled = true; return; }
             if (MatchesShortcut(e, ShortcutText("tool_box"))) { SelectTool(SnipTool.Box); e.Handled = true; return; }
             if (MatchesShortcut(e, ShortcutText("tool_oval"))) { SelectTool(SnipTool.Oval); e.Handled = true; return; }
             if (MatchesShortcut(e, ShortcutText("tool_step"))) { SelectTool(SnipTool.Step); e.Handled = true; return; }
-            if (MatchesShortcut(e, ShortcutText("tool_blur"))) { SelectTool(SnipTool.Blur); e.Handled = true; return; }
+            if (MatchesShortcut(e, ShortcutText("tool_highlight"))) { SelectTool(SnipTool.Highlight); e.Handled = true; return; }
             if (MatchesShortcut(e, ShortcutText("tool_text"))) { SelectTool(SnipTool.Text); e.Handled = true; return; }
-            if (MatchesShortcut(e, ShortcutText("tool_crop"))) { SelectTool(SnipTool.Crop); e.Handled = true; return; }
+            if (MatchesShortcut(e, ShortcutText("tool_crop"))) { ToggleCropMode(); e.Handled = true; return; }
 
             if (!e.Control && !e.Alt && (e.KeyCode == Keys.Delete || e.KeyCode == Keys.Back))
             {
@@ -1194,6 +1811,11 @@ namespace SnipDog
             {
                 _toastTimer.Dispose();
                 _toolTip.Dispose();
+                if (_welcomeIconBox != null && _welcomeIconBox.Image != null)
+                {
+                    _welcomeIconBox.Image.Dispose();
+                    _welcomeIconBox.Image = null;
+                }
             }
             base.Dispose(disposing);
         }

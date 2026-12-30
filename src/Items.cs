@@ -449,6 +449,60 @@ namespace SnipDog
         }
     }
 
+    public sealed class HighlightItem : ResizableRectItem
+    {
+        public int OpacityPercent { get; set; }
+
+        public HighlightItem(RectangleF rect, string colorHex = "#FDD835", int opacityPercent = 40)
+            : base(rect, colorHex, 1)
+        {
+            OpacityPercent = ClampOpacity(opacityPercent);
+        }
+
+        public static int ClampOpacity(int percent)
+        {
+            return Math.Max(10, Math.Min(100, percent));
+        }
+
+        public override bool HitTest(PointF pt, float tolerance)
+        {
+            var outer = Rect;
+            outer.Inflate(Math.Max(2f, tolerance * 0.5f), Math.Max(2f, tolerance * 0.5f));
+            return outer.Contains(pt);
+        }
+
+        public override void Draw(Graphics g, float viewScale, bool isPreview)
+        {
+            if (Rect.Width <= 0.5f || Rect.Height <= 0.5f) return;
+            Color baseColor = GetColor();
+            int alpha = (int)Math.Round(255.0 * ClampOpacity(OpacityPercent) / 100.0);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var fill = new SolidBrush(Color.FromArgb(alpha, baseColor.R, baseColor.G, baseColor.B)))
+            {
+                g.FillRectangle(fill, Rect);
+            }
+            if (Selected && !isPreview) DrawCornerHandles(g, viewScale);
+        }
+    }
+
+    public sealed class OpacityChangeCommand : IUndoCommand
+    {
+        private readonly HighlightItem _item;
+        private readonly int _oldOpacity;
+        private readonly int _newOpacity;
+        public string Description { get { return "Change highlight opacity"; } }
+
+        public OpacityChangeCommand(HighlightItem item, int newOpacity)
+        {
+            _item = item;
+            _oldOpacity = item.OpacityPercent;
+            _newOpacity = HighlightItem.ClampOpacity(newOpacity);
+        }
+
+        public void Redo() { _item.OpacityPercent = _newOpacity; }
+        public void Undo() { _item.OpacityPercent = _oldOpacity; }
+    }
+
     public sealed class EllipseItem : ResizableRectItem
     {
         public EllipseItem(RectangleF rect, string colorHex = AppConfig.DefaultColorHex, int strokeWidth = 5)
@@ -913,20 +967,43 @@ namespace SnipDog
     {
         private readonly AnnotationItem _item;
         private readonly string _oldColor, _newColor;
-        private readonly int _oldStroke, _newStroke;
+        private readonly int? _oldStroke, _newStroke;
+        private readonly int? _oldFontSize;
+        private readonly float? _oldRadius;
         public string Description { get { return "Change style"; } }
 
         public StyleChangeCommand(AnnotationItem item, string newColor, int? newStroke)
         {
             _item = item;
             _oldColor = item.ColorHex;
-            _oldStroke = item.StrokeWidth;
             _newColor = newColor ?? _oldColor;
-            _newStroke = newStroke ?? _oldStroke;
+            _oldStroke = newStroke.HasValue ? (int?)item.StrokeWidth : null;
+            _newStroke = newStroke;
+
+            var ti = item as TextItem;
+            if (ti != null && newStroke.HasValue) _oldFontSize = ti.FontSize;
+            var si = item as StepBadgeItem;
+            if (si != null && newStroke.HasValue) _oldRadius = si.Radius;
         }
 
-        public void Redo() { _item.ApplyStyle(_newColor, _newStroke); }
-        public void Undo() { _item.ApplyStyle(_oldColor, _oldStroke); }
+        public void Redo()
+        {
+            _item.ApplyStyle(_newColor, _newStroke);
+        }
+
+        public void Undo()
+        {
+            _item.ApplyStyle(_oldColor, null);
+            if (_oldStroke.HasValue)
+            {
+                _item.StrokeWidth = Math.Max(1, _oldStroke.Value);
+                var ti = _item as TextItem;
+                var si = _item as StepBadgeItem;
+                if (ti != null && _oldFontSize.HasValue) ti.FontSize = _oldFontSize.Value;
+                else if (si != null && _oldRadius.HasValue) si.Radius = _oldRadius.Value;
+                else _item.ApplyStyle(null, _oldStroke);
+            }
+        }
     }
 
     public sealed class CropCommand : IUndoCommand

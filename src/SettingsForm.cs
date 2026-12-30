@@ -13,6 +13,9 @@ namespace SnipDog
 
         private readonly ComboBox _themeCombo;
         private readonly ComboBox _afterSnipCombo;
+        private readonly TextBox _saveFolderBox;
+        private readonly TextBox _filenameFormatBox;
+        private readonly Label _filenamePreviewLbl;
         private readonly TextBox _repoBox;
         private readonly CheckBox _autoUpdateCheck;
         private readonly Label _errorLabel;
@@ -24,6 +27,7 @@ namespace SnipDog
         private readonly List<Label> _fieldLabels = new List<Label>();
         private readonly List<Button> _secondaryBtns = new List<Button>();
         private readonly LinkLabel _supportLink;
+        private readonly LinkLabel _shareLink;
         private Button _saveBtn;
 
         public AppSettings ResultSettings { get; private set; }
@@ -37,8 +41,8 @@ namespace SnipDog
 
             AutoScaleMode = AutoScaleMode.Dpi;
             Text = "SnipDog — Settings & Shortcuts";
-            Size = new Size(650, 720);
-            MinimumSize = new Size(560, 520);
+            Size = new Size(710, 780);
+            MinimumSize = new Size(610, 560);
             StartPosition = FormStartPosition.CenterParent;
             Font = new Font("Segoe UI", 9f);
             FormBorderStyle = FormBorderStyle.Sizable;
@@ -93,7 +97,7 @@ namespace SnipDog
             _bodyPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             _scrollPanel.Controls.Add(_bodyPanel);
 
-            // 1. General (Theme + After taking a snip)
+            // 1. General (Theme + After taking a snip + Save folder + Filename format)
             var generalGroup = CreateGroup("General");
             var genGrid = new TableLayoutPanel
             {
@@ -101,11 +105,13 @@ namespace SnipDog
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 ColumnCount = 2,
-                RowCount = 2,
+                RowCount = 4,
                 Margin = new Padding(0)
             };
             genGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 165f));
             genGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            genGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            genGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             genGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             genGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
@@ -147,10 +153,130 @@ namespace SnipDog
             });
             _afterSnipCombo.SelectedIndex = ActionToIndex(_working.AfterSnipAction);
 
+            var folderLbl = CreateFieldLabel("Save folder:");
+            var folderPanel = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                ColumnCount = 4,
+                RowCount = 1,
+                Margin = new Padding(0, 4, 0, 2)
+            };
+            folderPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            folderPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            folderPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            folderPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            folderPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+            _saveFolderBox = new TextBox
+            {
+                Text = AppConfig.ResolveSaveDir(_working.SaveFolder),
+                Dock = DockStyle.Fill,
+                Anchor = AnchorStyles.Left | AnchorStyles.Right,
+                BorderStyle = BorderStyle.FixedSingle,
+                Margin = new Padding(0, 3, 6, 3)
+            };
+            var browseBtn = MakeCompactButton("Browse…");
+            var openFolderBtn = MakeCompactButton("Open");
+            var defaultFolderBtn = MakeCompactButton("Default");
+            browseBtn.Margin = new Padding(0, 2, 4, 2);
+            openFolderBtn.Margin = new Padding(0, 2, 4, 2);
+            defaultFolderBtn.Margin = new Padding(0, 2, 0, 2);
+            _secondaryBtns.Add(browseBtn);
+            _secondaryBtns.Add(openFolderBtn);
+            _secondaryBtns.Add(defaultFolderBtn);
+
+            browseBtn.Click += (s, e) =>
+            {
+                using (var dlg = new FolderBrowserDialog())
+                {
+                    dlg.Description = "Choose where SnipDog saves screenshots (.png) and video clips (.mp4)";
+                    string cur = AppConfig.ResolveSaveDir(_saveFolderBox.Text);
+                    if (System.IO.Directory.Exists(cur)) dlg.SelectedPath = cur;
+                    if (dlg.ShowDialog(this) == DialogResult.OK)
+                    {
+                        _saveFolderBox.Text = dlg.SelectedPath;
+                    }
+                }
+            };
+            openFolderBtn.Click += (s, e) =>
+            {
+                try
+                {
+                    string target = AppConfig.EnsureSaveDir(_saveFolderBox.Text);
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = target,
+                        UseShellExecute = true
+                    });
+                }
+                catch (Exception ex)
+                {
+                    _errorLabel.Text = "Could not open folder: " + ex.Message;
+                }
+            };
+            defaultFolderBtn.Click += (s, e) =>
+            {
+                _saveFolderBox.Text = AppConfig.GetSaveDir();
+            };
+
+            folderPanel.Controls.Add(_saveFolderBox, 0, 0);
+            folderPanel.Controls.Add(browseBtn, 1, 0);
+            folderPanel.Controls.Add(openFolderBtn, 2, 0);
+            folderPanel.Controls.Add(defaultFolderBtn, 3, 0);
+
+            var fmtLbl = CreateFieldLabel("Filename format:");
+            var fmtWrap = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                ColumnCount = 2,
+                RowCount = 2,
+                Margin = new Padding(0, 4, 0, 2)
+            };
+            fmtWrap.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            fmtWrap.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            fmtWrap.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            fmtWrap.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+            _filenameFormatBox = new TextBox
+            {
+                Text = AppConfig.ResolveFilenameFormat(_working.FilenameFormat),
+                Dock = DockStyle.Fill,
+                Anchor = AnchorStyles.Left | AnchorStyles.Right,
+                BorderStyle = BorderStyle.FixedSingle,
+                Margin = new Padding(0, 3, 6, 2)
+            };
+            var defaultFmtBtn = MakeCompactButton("Default");
+            defaultFmtBtn.Margin = new Padding(0, 2, 0, 2);
+            _secondaryBtns.Add(defaultFmtBtn);
+            defaultFmtBtn.Click += (s, e) => { _filenameFormatBox.Text = AppConfig.DefaultFilenameFormat; };
+
+            _filenamePreviewLbl = new Label
+            {
+                AutoSize = true,
+                Font = new Font("Segoe UI", 8f, FontStyle.Regular),
+                Margin = new Padding(0, 1, 0, 2)
+            };
+            _fieldLabels.Add(_filenamePreviewLbl);
+            _filenameFormatBox.TextChanged += (s, e) => UpdateFilenamePreview();
+            UpdateFilenamePreview();
+
+            fmtWrap.Controls.Add(_filenameFormatBox, 0, 0);
+            fmtWrap.Controls.Add(defaultFmtBtn, 1, 0);
+            fmtWrap.Controls.Add(_filenamePreviewLbl, 0, 1);
+            fmtWrap.SetColumnSpan(_filenamePreviewLbl, 2);
+
             genGrid.Controls.Add(themeLbl, 0, 0);
             genGrid.Controls.Add(_themeCombo, 1, 0);
             genGrid.Controls.Add(afterLbl, 0, 1);
             genGrid.Controls.Add(_afterSnipCombo, 1, 1);
+            genGrid.Controls.Add(folderLbl, 0, 2);
+            genGrid.Controls.Add(folderPanel, 1, 2);
+            genGrid.Controls.Add(fmtLbl, 0, 3);
+            genGrid.Controls.Add(fmtWrap, 1, 3);
             generalGroup.Controls.Add(genGrid);
             _bodyPanel.Controls.Add(generalGroup, 0, 0);
 
@@ -268,7 +394,7 @@ namespace SnipDog
                 AutoSize = true,
                 Anchor = AnchorStyles.Left,
                 LinkBehavior = LinkBehavior.HoverUnderline,
-                Margin = new Padding(0, 8, 8, 4)
+                Margin = new Padding(0)
             };
             _supportLink.LinkClicked += (s, e) =>
             {
@@ -282,6 +408,33 @@ namespace SnipDog
                 }
                 catch { }
             };
+
+            var footerLinks = new FlowLayoutPanel
+            {
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false,
+                AutoSize = true,
+                Anchor = AnchorStyles.Left,
+                Margin = new Padding(0, 6, 8, 2),
+                Padding = new Padding(0)
+            };
+            _shareLink = new LinkLabel
+            {
+                Text = "Copy Share Link",
+                AutoSize = true,
+                LinkBehavior = LinkBehavior.HoverUnderline,
+                Margin = new Padding(0, 0, 14, 0)
+            };
+            _shareLink.LinkClicked += (s, e) =>
+            {
+                bool ok = ColorPickerHelper.CopyText(AppConfig.ShareUrl);
+                _errorLabel.ForeColor = ok ? _theme.GroupTitleFg : _theme.ErrorFg;
+                _errorLabel.Text = ok
+                    ? "Copied direct download link — paste anywhere to share SnipDog!"
+                    : "Clipboard busy — please try again.";
+            };
+            footerLinks.Controls.Add(_shareLink);
+            footerLinks.Controls.Add(_supportLink);
 
             var btnRow = new FlowLayoutPanel
             {
@@ -305,7 +458,7 @@ namespace SnipDog
             btnRow.Controls.Add(_saveBtn);
             btnRow.Controls.Add(cancelBtn);
             btnRow.Controls.Add(resetBtn);
-            footer.Controls.Add(_supportLink, 0, 0);
+            footer.Controls.Add(footerLinks, 0, 0);
             footer.Controls.Add(btnRow, 1, 0);
             root.Controls.Add(footer, 0, 3);
 
@@ -341,6 +494,20 @@ namespace SnipDog
                 tb.BackColor = _theme.InputBg;
                 tb.ForeColor = _theme.InputFg;
             }
+            if (_saveFolderBox != null)
+            {
+                _saveFolderBox.BackColor = _theme.InputBg;
+                _saveFolderBox.ForeColor = _theme.InputFg;
+            }
+            if (_filenameFormatBox != null)
+            {
+                _filenameFormatBox.BackColor = _theme.InputBg;
+                _filenameFormatBox.ForeColor = _theme.InputFg;
+            }
+            if (_filenamePreviewLbl != null)
+            {
+                _filenamePreviewLbl.ForeColor = _theme.TextSecondary;
+            }
             if (_repoBox != null)
             {
                 _repoBox.BackColor = _theme.InputBg;
@@ -364,6 +531,12 @@ namespace SnipDog
                 _supportLink.LinkColor = _theme.GroupTitleFg;
                 _supportLink.ActiveLinkColor = _theme.TextPrimary;
                 _supportLink.VisitedLinkColor = _theme.GroupTitleFg;
+            }
+            if (_shareLink != null)
+            {
+                _shareLink.LinkColor = _theme.GroupTitleFg;
+                _shareLink.ActiveLinkColor = _theme.TextPrimary;
+                _shareLink.VisitedLinkColor = _theme.GroupTitleFg;
             }
             if (_saveBtn != null)
             {
@@ -523,6 +696,8 @@ namespace SnipDog
             }
             if (_repoBox != null) _repoBox.Text = AppConfig.DefaultUpdateRepo;
             if (_autoUpdateCheck != null) _autoUpdateCheck.Checked = true;
+            if (_saveFolderBox != null) _saveFolderBox.Text = AppConfig.GetSaveDir();
+            if (_filenameFormatBox != null) _filenameFormatBox.Text = AppConfig.DefaultFilenameFormat;
             _themeCombo.SelectedIndex = 0;
             _afterSnipCombo.SelectedIndex = 0;
             _errorLabel.Text = "";
@@ -552,12 +727,37 @@ namespace SnipDog
                 }
             }
 
+            string rawFolder = _saveFolderBox != null ? _saveFolderBox.Text.Trim() : "";
+            string defaultDir = AppConfig.GetSaveDir();
+            string saveFolderToStore = "";
+            if (rawFolder.Length > 0 && !string.Equals(rawFolder, defaultDir, StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    string full = System.IO.Path.GetFullPath(rawFolder);
+                    if (!string.Equals(full, defaultDir, StringComparison.OrdinalIgnoreCase))
+                        saveFolderToStore = full;
+                }
+                catch
+                {
+                    _errorLabel.Text = "Save folder path is invalid. Pick an existing folder or click Default.";
+                    return;
+                }
+            }
+
+            string rawFmt = _filenameFormatBox != null ? _filenameFormatBox.Text.Trim() : "";
+            string fmtToStore = (rawFmt.Length == 0 || string.Equals(rawFmt, AppConfig.DefaultFilenameFormat, StringComparison.Ordinal))
+                ? ""
+                : rawFmt;
+
             var updated = new AppSettings
             {
                 UpdateRepo = (_repoBox != null && !string.IsNullOrWhiteSpace(_repoBox.Text)) ? _repoBox.Text.Trim() : (_repoBox != null ? AppConfig.DefaultUpdateRepo : _working.UpdateRepo),
                 AutoCheckUpdates = _autoUpdateCheck != null ? _autoUpdateCheck.Checked : _working.AutoCheckUpdates,
                 Theme = IndexToTheme(_themeCombo.SelectedIndex),
                 AfterSnipAction = IndexToAction(_afterSnipCombo.SelectedIndex),
+                SaveFolder = saveFolderToStore,
+                FilenameFormat = fmtToStore,
                 LastUpdateCheckUtc = _working.LastUpdateCheckUtc
             };
             foreach (var kv in _shortcutBoxes)
@@ -568,6 +768,13 @@ namespace SnipDog
             ResultSettings = updated;
             DialogResult = DialogResult.OK;
             Close();
+        }
+
+        private void UpdateFilenamePreview()
+        {
+            if (_filenamePreviewLbl == null || _filenameFormatBox == null) return;
+            string stem = AppConfig.FormatFilenameStem(_filenameFormatBox.Text);
+            _filenamePreviewLbl.Text = "Preview: " + stem + ".png  ·  Tokens: {date} {time} {yyyy} {MM} {dd} {HH} {mm} {ss}";
         }
 
         private static int ThemeToIndex(string mode)

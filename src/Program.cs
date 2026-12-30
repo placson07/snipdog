@@ -110,11 +110,21 @@ namespace SnipDog
         private readonly HotkeyWindow _hotkeys;
         private readonly CaptureOverlay _overlay;
         private readonly ScrollCaptureController _scrollCtrl;
+        private readonly VideoRecorderController _videoCtrl;
+        private readonly ColorPickerOverlay _colorPicker;
+        private bool _pendingVideoRegion;
+        private bool _pickerAppliesAnnotation;
+        private bool _editorWasVisible;
+        private FormWindowState _editorPrevState = FormWindowState.Normal;
+        private VideoPreviewForm _videoPreview;
         private readonly EditorForm _editor;
         private readonly NotifyIcon _tray;
         private readonly Icon _trayIcon;
         private Icon _trayBadgeIcon;
         private readonly ToolStripMenuItem _installUpdateMenuItem;
+        private readonly ToolStripMenuItem _menuNewSnip;
+        private readonly ToolStripMenuItem _menuScroll;
+        private readonly ToolStripMenuItem _menuRecord;
         private readonly Timer _periodicUpdateTimer;
         private UpdateInfo _availableUpdate;
 
@@ -128,10 +138,14 @@ namespace SnipDog
             _editor = new EditorForm(_settings) { Icon = _trayIcon };
             _overlay = new CaptureOverlay();
             _scrollCtrl = new ScrollCaptureController();
+            _videoCtrl = new VideoRecorderController();
+            _colorPicker = new ColorPickerOverlay();
             _hotkeys = new HotkeyWindow(guard.WakeMessageId);
 
-            _editor.NewSnipRequested += BeginRegionCapture;
-            _editor.ScrollSnipRequested += BeginScrollCapture;
+            _editor.NewSnipRequested += () => BeginRegionCapture(true);
+            _editor.ScrollSnipRequested += () => BeginScrollCapture(true);
+            _editor.RecordVideoRequested += () => BeginVideoCapture(true);
+            _editor.ColorPickerRequested += () => BeginColorPicker(true);
             _editor.SettingsChanged += OnSettingsChanged;
             if (!AppConfig.IsStoreBuild)
             {
@@ -140,26 +154,109 @@ namespace SnipDog
             }
 
             _overlay.Captured += bmp => OnSnipCompleted(bmp);
-            _overlay.ScrollRegionSelected += (rect, bmp, pt) => _scrollCtrl.Start(rect, bmp);
-            _overlay.Cancelled += () => { };
+            _overlay.ScrollRegionSelected += (rect, bmp, pt) =>
+            {
+                if (_pendingVideoRegion)
+                {
+                    _pendingVideoRegion = false;
+                    if (bmp != null) bmp.Dispose();
+                    bool usedFallback;
+                    string warning;
+                    string dir = AppConfig.EnsureSaveDirWithFallback(_settings.SaveFolder, out usedFallback, out warning);
+                    if (usedFallback)
+                    {
+                        _tray.ShowBalloonTip(3500, "SnipDog", warning, ToolTipIcon.Warning);
+                    }
+                    _videoCtrl.Prepare(rect, dir, _settings.FilenameFormat);
+                }
+                else
+                {
+                    _scrollCtrl.Start(rect, bmp);
+                }
+            };
+            _overlay.Cancelled += () =>
+            {
+                _pendingVideoRegion = false;
+                RestoreEditorIfNeeded();
+            };
 
             _scrollCtrl.Completed += bmp => OnSnipCompleted(bmp);
-            _scrollCtrl.Cancelled += msg => { if (!_editor.Visible) _editor.Show(); _editor.ShowToast(msg); };
+            _scrollCtrl.Cancelled += msg =>
+            {
+                RestoreEditorIfNeeded();
+                if (_editor.Visible) _editor.ShowToast(msg);
+            };
 
-            _hotkeys.CaptureTriggered += BeginRegionCapture;
-            _hotkeys.ScrollTriggered += BeginScrollCapture;
+            _videoCtrl.RecordingCompleted += (path, frames, durMs, clipboardOk) =>
+            {
+                OpenVideoPreview(path, frames, durMs, clipboardOk);
+            };
+            _videoCtrl.RecordingCancelled += msg =>
+            {
+                RestoreEditorIfNeeded();
+                if (_editor.Visible) _editor.ShowToast(msg, 2600);
+            };
+            _videoCtrl.RecordingFailed += msg =>
+            {
+                _tray.ShowBalloonTip(4000, "SnipDog Video Error", msg, ToolTipIcon.Error);
+                RestoreEditorIfNeeded(true);
+                _editor.ShowToast(msg, 5000);
+            };
+
+            _colorPicker.ColorPicked += (c, formatted, copiedRgb) =>
+            {
+                bool applied = _pickerAppliesAnnotation;
+                _pickerAppliesAnnotation = false;
+                if (applied)
+                {
+                    RestoreEditorIfNeeded(true);
+                    // Apply annotation color FIRST (UndoStack.Changed copies image), THEN copy text
+                    _editor.ApplyPickedColor(c);
+                }
+                else
+                {
+                    RestoreEditorIfNeeded();
+                }
+
+                bool copied = ColorPickerHelper.CopyText(formatted);
+                string formatName = copiedRgb ? "RGB" : "HEX";
+                string msg;
+                if (applied && copied)
+                    msg = "Applied " + formatName + " " + formatted + " and copied to clipboard!";
+                else if (applied)
+                    msg = "Applied " + formatted + " (clipboard busy — not copied).";
+                else if (copied)
+                    msg = "Copied " + formatName + ": " + formatted;
+                else
+                    msg = "Picked " + formatted + " (clipboard busy — not copied).";
+
+                if (_editor.Visible) _editor.ShowToast(msg, 3400);
+                else _tray.ShowBalloonTip(2200, "SnipDog Color Picker", msg, copied ? ToolTipIcon.None : ToolTipIcon.Warning);
+            };
+            _colorPicker.Cancelled += () =>
+            {
+                _pickerAppliesAnnotation = false;
+                RestoreEditorIfNeeded();
+            };
+
+            _hotkeys.CaptureTriggered += () => BeginRegionCapture(false);
+            _hotkeys.ScrollTriggered += () => BeginScrollCapture(false);
+            _hotkeys.RecordTriggered += () => BeginVideoCapture(false);
+            _hotkeys.ColorPickerTriggered += () => BeginColorPicker(false);
             _hotkeys.WakeRequested += ShowEditor;
-
-            RegisterHotkeys();
 
             var menu = new ContextMenuStrip();
             _installUpdateMenuItem = new ToolStripMenuItem("Install Update", null, (s, e) =>
             {
                 if (_availableUpdate != null) OnApplyUpdate(_availableUpdate);
             }) { Visible = false, Font = new Font("Segoe UI", 9f, FontStyle.Bold), ForeColor = ColorTranslator.FromHtml("#B45309") };
+            _menuNewSnip = new ToolStripMenuItem("", null, (s, e) => BeginRegionCapture(false));
+            _menuScroll = new ToolStripMenuItem("", null, (s, e) => BeginScrollCapture(false));
+            _menuRecord = new ToolStripMenuItem("", null, (s, e) => BeginVideoCapture(false));
             menu.Items.Add(_installUpdateMenuItem);
-            menu.Items.Add("New Snip (" + GetShortcut("global_capture") + ")", null, (s, e) => BeginRegionCapture());
-            menu.Items.Add("Scroll Capture (" + GetShortcut("global_scroll_capture") + ")", null, (s, e) => BeginScrollCapture());
+            menu.Items.Add(_menuNewSnip);
+            menu.Items.Add(_menuScroll);
+            menu.Items.Add(_menuRecord);
             menu.Items.Add("Open Editor", null, (s, e) => ShowEditor());
             menu.Items.Add(new ToolStripSeparator());
             if (!AppConfig.IsStoreBuild)
@@ -176,7 +273,10 @@ namespace SnipDog
                 Visible = true
             };
             _tray.DoubleClick += (s, e) => ShowEditor();
-            _tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) BeginRegionCapture(); };
+            _tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) BeginRegionCapture(false); };
+
+            RefreshTrayMenuLabels();
+            RegisterHotkeys(false);
 
             if (showUpdatedToast)
             {
@@ -202,16 +302,42 @@ namespace SnipDog
             return _settings.Shortcuts.TryGetValue(key, out val) ? val : "";
         }
 
-        private void RegisterHotkeys()
+        private void RefreshTrayMenuLabels()
         {
-            _hotkeys.RegisterAll(GetShortcut("global_capture"), GetShortcut("global_scroll_capture"));
+            _menuNewSnip.Text = FormatTrayLabel("New Snip", GetShortcut("global_capture"));
+            _menuScroll.Text = FormatTrayLabel("Scroll Capture", GetShortcut("global_scroll_capture"));
+            _menuRecord.Text = FormatTrayLabel("Record Video", GetShortcut("global_record_video"));
+        }
+
+        private static string FormatTrayLabel(string title, string shortcut)
+        {
+            return string.IsNullOrWhiteSpace(shortcut) ? title : (title + " (" + shortcut.Trim() + ")");
+        }
+
+        private void RegisterHotkeys(bool notifyOnFailure)
+        {
+            List<string> failed;
+            _hotkeys.RegisterAll(
+                GetShortcut("global_capture"),
+                GetShortcut("global_scroll_capture"),
+                GetShortcut("global_record_video"),
+                GetShortcut("global_color_picker"),
+                out failed);
+
+            if (notifyOnFailure && failed.Count > 0)
+            {
+                string msg = "Hotkey unavailable (already in use?): " + string.Join(", ", failed);
+                if (_editor.Visible) _editor.ShowToast(msg, 5500);
+                _tray.ShowBalloonTip(4000, "SnipDog Hotkey Warning", msg, ToolTipIcon.Warning);
+            }
         }
 
         private void OnSettingsChanged(AppSettings updated)
         {
             _settings = _store.Save(updated);
             _editor.UpdateSettings(_settings);
-            RegisterHotkeys();
+            RefreshTrayMenuLabels();
+            RegisterHotkeys(true);
             if (!AppConfig.IsStoreBuild)
             {
                 if (_settings.AutoCheckUpdates)
@@ -223,6 +349,44 @@ namespace SnipDog
                     if (_periodicUpdateTimer.Enabled) _periodicUpdateTimer.Stop();
                 }
             }
+        }
+
+        private void CaptureEditorVisibility(bool fromEditor)
+        {
+            _editorWasVisible = fromEditor || (_editor.Visible && _editor.WindowState != FormWindowState.Minimized);
+            _editorPrevState = _editor.WindowState == FormWindowState.Minimized ? FormWindowState.Normal : _editor.WindowState;
+            if (_editor.Visible) _editor.Hide();
+        }
+
+        private void RestoreEditorIfNeeded(bool forceShow = false)
+        {
+            if (!forceShow && !_editorWasVisible) return;
+            _editorWasVisible = false;
+            if (!_editor.Visible) _editor.Show();
+            _editor.WindowState = _editorPrevState == FormWindowState.Minimized ? FormWindowState.Normal : _editorPrevState;
+            _editor.BringToFront();
+            _editor.Activate();
+        }
+
+        private void OpenVideoPreview(string path, int frames, long durMs, bool clipboardOk)
+        {
+            if (_videoPreview != null && !_videoPreview.IsDisposed)
+            {
+                try { _videoPreview.Close(); _videoPreview.Dispose(); } catch { }
+            }
+            string saveFolder = AppConfig.ResolveSaveDir(_settings.SaveFolder);
+            _videoPreview = new VideoPreviewForm(path, frames, durMs, clipboardOk, saveFolder, _settings)
+            {
+                Icon = _trayIcon
+            };
+            _videoPreview.Show();
+            _videoPreview.BringToFront();
+            _videoPreview.Activate();
+
+            string fileName = Path.GetFileName(path);
+            _tray.ShowBalloonTip(2600, "SnipDog Video Ready",
+                clipboardOk ? (fileName + " copied — preview opened.") : (fileName + " saved — preview opened."),
+                ToolTipIcon.Info);
         }
 
         private void ShowEditor()
@@ -247,18 +411,36 @@ namespace SnipDog
             }
         }
 
-        private void BeginRegionCapture()
+        private void BeginRegionCapture(bool fromEditor = false)
         {
-            if (_overlay.Visible || _scrollCtrl.IsActive) return;
-            if (_editor.Visible) _editor.Hide();
+            if (_overlay.Visible || _scrollCtrl.IsActive || _videoCtrl.IsActive || _colorPicker.Visible) return;
+            _pendingVideoRegion = false;
+            CaptureEditorVisibility(fromEditor);
             _overlay.StartCapture("Drag to select region  ·  Enter for full screen  ·  Esc to cancel", false);
         }
 
-        private void BeginScrollCapture()
+        private void BeginScrollCapture(bool fromEditor = false)
         {
-            if (_overlay.Visible || _scrollCtrl.IsActive) return;
-            if (_editor.Visible) _editor.Hide();
+            if (_overlay.Visible || _scrollCtrl.IsActive || _videoCtrl.IsActive || _colorPicker.Visible) return;
+            _pendingVideoRegion = false;
+            CaptureEditorVisibility(fromEditor);
             _overlay.StartCapture("Drag the scrollable area to capture  ·  Esc to cancel", true);
+        }
+
+        private void BeginVideoCapture(bool fromEditor = false)
+        {
+            if (_overlay.Visible || _scrollCtrl.IsActive || _videoCtrl.IsActive || _colorPicker.Visible) return;
+            _pendingVideoRegion = true;
+            CaptureEditorVisibility(fromEditor);
+            _overlay.StartCapture("Drag the area to record (no audio)  ·  Esc to cancel", true);
+        }
+
+        private void BeginColorPicker(bool fromEditor = false)
+        {
+            if (_overlay.Visible || _scrollCtrl.IsActive || _videoCtrl.IsActive || _colorPicker.Visible) return;
+            _pickerAppliesAnnotation = fromEditor;
+            CaptureEditorVisibility(fromEditor);
+            _colorPicker.StartPicker();
         }
 
         private void ApplyUpdateIndicator(UpdateInfo info)
@@ -345,6 +527,9 @@ namespace SnipDog
             _periodicUpdateTimer.Dispose();
             _hotkeys.Dispose();
             _scrollCtrl.Dispose();
+            _videoCtrl.Dispose();
+            _colorPicker.Dispose();
+            if (_videoPreview != null && !_videoPreview.IsDisposed) { _videoPreview.Close(); _videoPreview.Dispose(); }
             _overlay.Dispose();
             _editor.SetForceClose();
             _editor.Close();
@@ -457,6 +642,12 @@ namespace SnipDog
                 string sampleJson = "{\"tag_name\":\"v9.9.9\",\"html_url\":\"https://example.com\",\"assets\":[{\"name\":\"SnipDog.exe\",\"browser_download_url\":\"https://example.com/SnipDog.exe\",\"size\":12345}]}";
                 var upd = GitHubUpdater.ParseReleaseJson(sampleJson);
                 report["updater_ok"] = upd.TagName == "v9.9.9" && upd.AssetName == "SnipDog.exe" && GitHubUpdater.CompareSemVer(AppConfig.Version, upd.TagName) < 0;
+
+                // 6. Save folder + color picker + MP4 normalization check
+                report["save_dir_ok"] = AppConfig.ResolveSaveDir("").EndsWith("SnipDog", StringComparison.OrdinalIgnoreCase);
+                report["color_picker_ok"] = ColorPickerHelper.FormatHex(Color.FromArgb(0xE5, 0x39, 0x35)) == "#E53935";
+                var even = Mp4VideoWriter.NormalizeEvenSize(new Size(301, 203));
+                report["video_norm_ok"] = even.Width == 300 && even.Height == 202;
 
                 startupSw.Stop();
                 report["ok"] = true;

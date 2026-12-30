@@ -81,12 +81,16 @@ namespace SnipDog
     {
         public const int HotkeyCaptureId = 0x51A7;
         public const int HotkeyScrollId = 0x51A8;
+        public const int HotkeyRecordId = 0x51A9;
+        public const int HotkeyColorPickerId = 0x51AA;
 
         private readonly uint _wakeMessageId;
         private readonly HashSet<int> _registeredIds = new HashSet<int>();
 
         public event Action CaptureTriggered;
         public event Action ScrollTriggered;
+        public event Action RecordTriggered;
+        public event Action ColorPickerTriggered;
         public event Action WakeRequested;
 
         public HotkeyWindow(uint wakeMessageId = 0)
@@ -107,12 +111,29 @@ namespace SnipDog
 
         public bool IsRegistered { get { return _registeredIds.Count > 0; } }
 
-        public bool RegisterAll(string captureSeq, string scrollSeq)
+        public bool RegisterAll(string captureSeq, string scrollSeq, string recordSeq = null, string colorPickerSeq = null)
+        {
+            List<string> failed;
+            return RegisterAll(captureSeq, scrollSeq, recordSeq, colorPickerSeq, out failed);
+        }
+
+        public bool RegisterAll(string captureSeq, string scrollSeq, string recordSeq, string colorPickerSeq, out List<string> failedLabels)
         {
             UnregisterAll();
-            bool ok1 = RegisterOne(HotkeyCaptureId, captureSeq);
-            bool ok2 = RegisterOne(HotkeyScrollId, scrollSeq);
-            return ok1 || ok2;
+            failedLabels = new List<string>();
+            bool ok1 = RegisterChecked(HotkeyCaptureId, captureSeq, "Capture Region", failedLabels);
+            bool ok2 = RegisterChecked(HotkeyScrollId, scrollSeq, "Scroll Capture", failedLabels);
+            bool ok3 = RegisterChecked(HotkeyRecordId, recordSeq, "Record Video", failedLabels);
+            bool ok4 = RegisterChecked(HotkeyColorPickerId, colorPickerSeq, "Color Picker", failedLabels);
+            return ok1 || ok2 || ok3 || ok4;
+        }
+
+        private bool RegisterChecked(int id, string seq, string label, List<string> failedLabels)
+        {
+            if (string.IsNullOrWhiteSpace(seq)) return false;
+            if (RegisterOne(id, seq)) return true;
+            failedLabels.Add(label + " (" + seq.Trim() + ")");
+            return false;
         }
 
         public bool RegisterOne(int id, string seq)
@@ -153,6 +174,16 @@ namespace SnipDog
                 if (id == HotkeyScrollId && ScrollTriggered != null)
                 {
                     ScrollTriggered();
+                    return;
+                }
+                if (id == HotkeyRecordId && RecordTriggered != null)
+                {
+                    RecordTriggered();
+                    return;
+                }
+                if (id == HotkeyColorPickerId && ColorPickerTriggered != null)
+                {
+                    ColorPickerTriggered();
                     return;
                 }
             }

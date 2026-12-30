@@ -14,7 +14,7 @@ namespace SnipDog
         Box,
         Oval,
         Step,
-        Blur,
+        Highlight,
         Text,
         Crop
     }
@@ -29,6 +29,7 @@ namespace SnipDog
         private SnipTool _tool = SnipTool.Arrow;
         private string _colorHex = AppConfig.DefaultColorHex;
         private string _sizeKey = AppConfig.DefaultSizeKey;
+        private int _highlightOpacity = 40;
         private int _stepCounter = 1;
         private float _zoom = 1f;
         private bool _autoFit = true;
@@ -101,6 +102,19 @@ namespace SnipDog
         public event Action<float> ZoomChanged;
         public event Action<int> StepCounterChanged;
         public event Action<bool> ReadOnlyChanged;
+        public event Action<AnnotationItem> SelectionChanged;
+
+        public AnnotationItem PrimarySelectedItem
+        {
+            get
+            {
+                for (int i = Items.Count - 1; i >= 0; i--)
+                {
+                    if (Items[i].Selected) return Items[i];
+                }
+                return null;
+            }
+        }
 
         public SnipCanvas()
         {
@@ -272,6 +286,7 @@ namespace SnipDog
         public SnipTool CurrentTool { get { return _tool; } }
         public string CurrentColorHex { get { return _colorHex; } }
         public string CurrentSizeKey { get { return _sizeKey; } }
+        public int CurrentHighlightOpacity { get { return _highlightOpacity; } }
         public int StepCounter { get { return _stepCounter; } }
         public float Zoom { get { return _zoom; } }
         public Rectangle CropRect { get { return _cropRect; } }
@@ -378,6 +393,22 @@ namespace SnipDog
             foreach (var it in sel)
             {
                 UndoStack.Push(new StyleChangeCommand(it, null, stroke));
+            }
+            Invalidate();
+        }
+
+        public void SetHighlightOpacity(int percent)
+        {
+            _highlightOpacity = HighlightItem.ClampOpacity(percent);
+            if (_readOnly) { Invalidate(); return; }
+            var sel = GetSelectedItems();
+            foreach (var it in sel)
+            {
+                var h = it as HighlightItem;
+                if (h != null && h.OpacityPercent != _highlightOpacity)
+                {
+                    UndoStack.Push(new OpacityChangeCommand(h, _highlightOpacity));
+                }
             }
             Invalidate();
         }
@@ -489,7 +520,12 @@ namespace SnipDog
 
         public void ClearSelection()
         {
-            foreach (var it in Items) it.Selected = false;
+            bool any = false;
+            foreach (var it in Items)
+            {
+                if (it.Selected) { it.Selected = false; any = true; }
+            }
+            if (any && SelectionChanged != null) SelectionChanged(null);
         }
 
         public void DeleteSelected()
@@ -566,8 +602,8 @@ namespace SnipDog
                 var clipped = RectangleF.Intersect(r, new RectangleF(0, 0, _baseImage.Width, _baseImage.Height));
                 if (clipped.Width >= 6 && clipped.Height >= 6)
                 {
-                    var blur = new BlurItem(clipped, () => _baseImage, AppConfig.BlurStrengths["M"]);
-                    UndoStack.Push(new AddItemCommand(Items, blur, "Auto-redact"));
+                    var redact = new HighlightItem(clipped, "#1F2937", 100);
+                    UndoStack.Push(new AddItemCommand(Items, redact, "Auto-redact"));
                     added++;
                 }
             }
@@ -790,6 +826,7 @@ namespace SnipDog
                     _lastMoveImg = imgPt;
                     _moveAccumStart = imgPt;
                     Capture = true;
+                    if (SelectionChanged != null) SelectionChanged(hit);
                 }
                 Invalidate();
                 return;
@@ -1071,9 +1108,9 @@ namespace SnipDog
                     var or = shift ? GeometryHelper.ConstrainSquare(_dragStartImg, curImg) : GeometryHelper.NormalizeRect(_dragStartImg, curImg);
                     _previewItem = new EllipseItem(or, _colorHex, stroke);
                     break;
-                case SnipTool.Blur:
-                    var blr = GeometryHelper.NormalizeRect(_dragStartImg, curImg);
-                    _previewItem = new BlurItem(blr, () => _baseImage, AppConfig.BlurStrengths[_sizeKey]);
+                case SnipTool.Highlight:
+                    var hr = GeometryHelper.NormalizeRect(_dragStartImg, curImg);
+                    _previewItem = new HighlightItem(hr, _colorHex, _highlightOpacity);
                     break;
                 case SnipTool.Crop:
                     var cr = GeometryHelper.NormalizeRect(_dragStartImg, curImg);
